@@ -45,18 +45,14 @@ def call_gemini(system_prompt: str, user_prompt: str, json_mode: bool = False) -
         raise RuntimeError(f"Gemini HTTP {resp.status_code}: {resp.text[:300]}")
     return resp.json()["candidates"][0]["content"]["parts"][0]["text"]
 
-
 def get_first_groq_model() -> str:
     headers = {"Authorization": f"Bearer {GROQ_API_KEY}"}
     r = requests.get("https://api.groq.com/openai/v1/models", headers=headers, timeout=30)
     r.raise_for_status()
-    models = [
-        m["id"]
-        for m in r.json().get("data", [])
-        if "whisper" not in m["id"] and "guard" not in m["id"]
-    ]
-    return models[0] if models else GROQ_MODEL
-
+    skip = ("whisper", "guard", "orpheus", "tts", "audio")
+    models = [m["id"] for m in r.json().get("data", []) if not any(s in m["id"].lower() for s in skip)]
+    preferred = [m for m in models if "llama" in m.lower() or "qwen" in m.lower()]
+    return (preferred[0] if preferred else models[0]) if models else GROQ_MODEL
 
 def call_groq(system_prompt: str, user_prompt: str, json_mode: bool = False) -> str:
     if not GROQ_API_KEY:
