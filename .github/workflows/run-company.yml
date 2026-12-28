@@ -2,7 +2,7 @@ name: AI Company Background Runner
 
 on:
   schedule:
-    - cron: "*/15 * * * *" # Runs every 15 mins until STATUS == DONE (safe & fast)
+    - cron: "*/15 * * * *" # Runs every 15 mins until STATUS == DONE
   workflow_dispatch:       # Manual trigger anytime from phone
 
 permissions:
@@ -39,10 +39,39 @@ jobs:
         run: |
           git config user.name "AI-Company-Bot"
           git config user.email "bot@trieolabs.local"
-          git add projects/
+          if [ -d "projects" ]; then
+            git add projects/
+          else
+            echo "No projects/ directory found."
+            exit 0
+          fi
           if git diff --staged --quiet; then
             echo "No new changes to commit."
           else
             git commit -m "feat(ai-company): build/fix task and update HANDOVER.md"
+            git push
+          fi
+
+      - name: Sync generated app code to TrieoLabs/m2c
+        if: env.HAS_TOKEN != ''
+        env:
+          HAS_TOKEN: ${{ secrets.TARGET_REPO_TOKEN }}
+          TARGET_TOKEN: ${{ secrets.TARGET_REPO_TOKEN }}
+        run: |
+          if [ ! -d "projects/m2c/app" ] || [ -z "$(ls -A projects/m2c/app)" ]; then
+            echo "No generated files in projects/m2c/app yet; skipping sync."
+            exit 0
+          fi
+          rm -rf /tmp/m2c-repo
+          git clone "https://x-access-token:${TARGET_TOKEN}@github.com/TrieoLabs/m2c.git" /tmp/m2c-repo
+          cp -r projects/m2c/app/* /tmp/m2c-repo/
+          cd /tmp/m2c-repo
+          git config user.name "AI-Company-Bot"
+          git config user.email "bot@trieolabs.local"
+          git add .
+          if git diff --staged --quiet; then
+            echo "No new code changes to push to m2c."
+          else
+            git commit -m "feat(m2c): sync generated code from AI-company"
             git push
           fi
