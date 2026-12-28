@@ -1,0 +1,24 @@
+PROJECT_NAME: m2c
+REPO_URL: https://github.com/TrieoLabs/m2c
+MODE: build
+
+GOAL:
+Missed Call to WhatsApp Conversion System (m2c).
+First target wedge: Clinics in Delhi NCR, India.
+95% common engine (config-driven), 5% vertical wrapper (clinic/salon/real estate).
+
+CORE FLOW:
+1. Caller calls clinic existing number -> busy/no-answer -> conditional call forwarding hits virtual number webhook.
+2. Go backend receives webhook, creates lead in Postgres (deduped), checks business hours/opt-out/daily limit.
+3. DB Outbox pattern saves pending WhatsApp message first; worker sends Meta Cloud API Utility template.
+4. Caller replies on WhatsApp -> reply attached to same lead -> Go rule-based scorer marks Hot/Warm/Cold with reason.
+5. Next.js mobile-first dashboard shows Today cards, lead list, status/call/WhatsApp buttons.
+6. Evening summary sent to owner on WhatsApp/email.
+
+STRICT RULES:
+- No hardcoding business name, messages, template ID, prices, phone numbers, or scoring keywords. All from config/DB/.env.
+- Keep MVP stack lean: Go + Postgres + Next.js (rule-based scorer in Go; defer Python FastAPI to P1).
+- WhatsApp first-contact template must be neutral/transactional to qualify as Meta Utility (~Rs 0.115) and avoid Marketing reclassification (~Rs 0.86).
+- Provider (Exotel/Knowlarity/etc.) must sit behind an adapter interface.
+- Never claim done without exact file paths, code, and test steps.
+- Output must stay practical for a solo owner working 2-3 hours/day.
