@@ -20,6 +20,9 @@ OPENROUTER_MODEL = os.getenv("OPENROUTER_MODEL", "google/gemma-3-27b-it:free")
 
 BRIEF_PATH = Path("PROJECT_BRIEF.txt")
 MAX_CONTEXT_CHARS = 14000
+MAX_INNER_ITERS = int(os.getenv("MAX_INNER_ITERS", "3"))
+MAX_MILESTONE_FAILURES = int(os.getenv("MAX_MILESTONE_FAILURES", "5"))
+MAX_HISTORY_ENTRIES = 10
 
 
 # ---------------------------------------------------------------------------
@@ -32,7 +35,7 @@ def call_gemini(system_prompt: str, user_prompt: str, json_mode: bool = False) -
         f"https://generativelanguage.googleapis.com/v1beta/models/"
         f"{GEMINI_MODEL}:generateContent?key={GEMINI_API_KEY}"
     )
-    gen_cfg = {"temperature": 0.2, "maxOutputTokens": 3000}
+    gen_cfg = {"temperature": 0.2, "maxOutputTokens": 4096}
     if json_mode:
         gen_cfg["response_mime_type"] = "application/json"
     payload = {
@@ -45,14 +48,22 @@ def call_gemini(system_prompt: str, user_prompt: str, json_mode: bool = False) -
         raise RuntimeError(f"Gemini HTTP {resp.status_code}: {resp.text[:300]}")
     return resp.json()["candidates"][0]["content"]["parts"][0]["text"]
 
+
 def get_first_groq_model() -> str:
     headers = {"Authorization": f"Bearer {GROQ_API_KEY}"}
     r = requests.get("https://api.groq.com/openai/v1/models", headers=headers, timeout=30)
     r.raise_for_status()
     skip = ("whisper", "guard", "orpheus", "tts", "audio")
-    models = [m["id"] for m in r.json().get("data", []) if not any(s in m["id"].lower() for s in skip)]
-    preferred = [m for m in models if "llama" in m.lower() or "qwen" in m.lower()]
+    models = [
+        m["id"]
+        for m in r.json().get("data", [])
+        if not any(s in m["id"].lower() for s in skip)
+    ]
+    preferred = [
+        m for m in models if any(k in m.lower() for k in ("llama", "qwen", "mixtral"))
+    ]
     return (preferred[0] if preferred else models[0]) if models else GROQ_MODEL
+
 
 def call_groq(system_prompt: str, user_prompt: str, json_mode: bool = False) -> str:
     if not GROQ_API_KEY:
@@ -71,25 +82,25 @@ def call_groq(system_prompt: str, user_prompt: str, json_mode: bool = False) -> 
                 {"role": "user", "content": user_prompt},
             ],
             "temperature": 0.2,
-            "max_tokens": 3000,
+            "max_tokens": 3500,
         }
         if json_mode:
             payload["response_format"] = {"type": "json_object"}
         resp = requests.post(url, headers=headers, json=payload, timeout=90)
         if resp.status_code == 200:
             return resp.json()["choices"][0]["message"]["content"]
-        if resp.status_code == 404 and attempt == 0:
+        if resp.status_code in (400, 404) and attempt == 0:
             model = get_first_groq_model()
             print(f"[Groq] Switching to available model: {model}")
             continue
         raise RuntimeError(f"Groq HTTP {resp.status_code}: {resp.text[:300]}")
 
 
-def get_first_openrouter_free_model() -> str:
+def get_openrouter_free_models(limit: int = 5) -> list[str]:
     r = requests.get("https://openrouter.ai/api/v1/models", timeout=30)
     r.raise_for_status()
     free = [m["id"] for m in r.json().get("data", []) if m["id"].endswith(":free")]
-    return free[0] if free else OPENROUTER_MODEL
+    return free[:limit] if free else [OPENROUTER_MODEL]
 
 
 def call_openrouter(system_prompt: str, user_prompt: str, json_mode: bool = False) -> str:
@@ -100,8 +111,10 @@ def call_openrouter(system_prompt: str, user_prompt: str, json_mode: bool = Fals
         "Authorization": f"Bearer {OPENROUTER_API_KEY}",
         "Content-Type": "application/json",
     }
-    model = OPENROUTER_MODEL
-    for attempt in range(2):
+    candidates = [OPENROUTER_MODEL]
+    last_err = ""
+    for idx in range(4):
+        model = candidates[idx] if idx < len(candidates) else candidates[-1]
         payload = {
             "model": model,
             "messages": [
@@ -109,16 +122,19 @@ def call_openrouter(system_prompt: str, user_prompt: str, json_mode: bool = Fals
                 {"role": "user", "content": user_prompt},
             ],
             "temperature": 0.2,
-            "max_tokens": 3000,
+            "max_tokens": 3500,
         }
         resp = requests.post(url, headers=headers, json=payload, timeout=90)
         if resp.status_code == 200:
             return resp.json()["choices"][0]["message"]["content"]
-        if resp.status_code == 404 and attempt == 0:
-            model = get_first_openrouter_free_model()
-            print(f"[OpenRouter] Switching to available free model: {model}")
-            continue
-        raise RuntimeError(f"OpenRouter HTTP {resp.status_code}: {resp.text[:300]}")
+        last_err = f"OpenRouter HTTP {resp.status_code} ({model}): {resp.text[:300]}"
+        if resp.status_code in (404, 429) and idx == 0:
+            discovered = [m for m in get_openrouter_free_models() if m != model]
+            candidates.extend(discovered)
+        if idx + 1 >= len(candidates):
+            break
+        print(f"[OpenRouter] Retrying with fallback free model: {candidates[idx + 1]}")
+    raise RuntimeError(last_err)
 
 
 def run_llm(system_prompt: str, user_prompt: str, label: str, json_mode: bool = False) -> str:
@@ -164,8 +180,32 @@ def extract_json(raw: str) -> dict:
     return json.loads(cleaned)
 
 
+def load_json(path: Path, default):
+    if path.exists():
+        return json.loads(path.read_text(encoding="utf-8"))
+    return default
+
+
+def save_json(path: Path, data):
+    path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+
+
+def inspect_codebase(app_dir: Path) -> str:
+    files = [p for p in sorted(app_dir.rglob("*")) if p.is_file()]
+    if not files:
+        return "(empty repo)"
+    lines = []
+    for p in files:
+        rel = str(p.relative_to(app_dir))
+        try:
+            nlines = sum(1 for _ in p.open("r", encoding="utf-8", errors="ignore"))
+        except Exception:
+            nlines = 0
+        lines.append(f"- {rel} ({nlines} lines)")
+    return "\n".join(lines)
+
+
 def run_go_checks(app_dir: Path) -> tuple[bool, str]:
-    """Runs go build and go test only once Go files exist."""
     if not (app_dir / "go.mod").exists():
         return True, "No go.mod yet; skipping Go build check."
     if not any(app_dir.rglob("*.go")):
@@ -178,48 +218,63 @@ def run_go_checks(app_dir: Path) -> tuple[bool, str]:
     return True, "go build & go test PASSED"
 
 
-
-def load_json(path: Path, default):
-    if path.exists():
-        return json.loads(path.read_text(encoding="utf-8"))
-    return default
-
-
-def save_json(path: Path, data):
-    path.write_text(json.dumps(data, indent=2), encoding="utf-8")
-
-
-# ---------------------------------------------------------------------------
-# 4. Continuous Build -> Test -> Fix Engine
-# ---------------------------------------------------------------------------
-def build_backlog(project_dir: Path, brief_text: str, backlog_file: Path):
-    print("=== Bootstrapping BACKLOG.json from Rounds 1-3 ===")
+def load_round_docs(project_dir: Path) -> str:
     docs = []
     for fname in ["01_VISION_AND_PRD.md", "02_ARCH_DEBATE.md", "03_TASK_BREAKDOWN.md"]:
         p = project_dir / fname
         if p.exists():
-            docs.append(f"### {fname}\n{trim(p.read_text(encoding='utf-8'), 4000)}")
+            docs.append(f"### {fname}\n{trim(p.read_text(encoding='utf-8'), 3000)}")
+    return "\n\n".join(docs)
+
+
+# ---------------------------------------------------------------------------
+# 4. Adaptive Milestone Planner
+# ---------------------------------------------------------------------------
+def plan_milestones(
+    project_dir: Path,
+    app_dir: Path,
+    brief_text: str,
+    milestones_data: dict,
+    state: dict,
+) -> dict:
+    print("=== PLANNER MODE | Reviewing codebase & run outcomes ===")
+    codebase_summary = inspect_codebase(app_dir)
+    docs_text = load_round_docs(project_dir)
+    recent_history = state.get("history", [])[-MAX_HISTORY_ENTRIES:]
 
     sys_prompt = (
-        "You are a Principal Technical Manager. Convert the PRD, Architecture, and Task Breakdown "
-        "into a strict, ordered JSON backlog of small, concrete coding tasks for a lean Go + Postgres MVP. "
-        "Output ONLY valid JSON matching: "
-        '{"tasks": [{"id": "T01", "title": "...", "files": ["go.mod", "..."], "description": "...", "status": "PENDING"}]}'
+        "You are a Principal Technical Manager running an adaptive milestone planner for a production-ready, scalable MVP. "
+        "The GOAL and CONSTRAINTS in PROJECT_BRIEF.txt are immutable — never drift from them and never over-engineer. "
+        "Inspect the current codebase, existing milestones, and recent run outcomes. "
+        "Group work into 4-6 broad, value-delivering milestones (NOT tiny single-file tasks). "
+        "Preserve milestones already marked DONE. Adjust, split, reorder, or refine PENDING/ACTIVE/BLOCKED milestones "
+        "if recent errors or codebase state show a better path. "
+        "Output ONLY valid JSON matching:\n"
+        '{"planner_notes": "brief rationale", "milestones": [{'
+        '"id": "M01", "title": "...", "goal": "...", "files": ["..."], '
+        '"acceptance_criteria": "...", "status": "PENDING|ACTIVE|DONE|BLOCKED"}]}'
     )
-    user_prompt = (
-        f"### PROJECT_BRIEF.txt\n{brief_text}\n\n"
-        + "\n\n".join(docs)
-        + "\n\nCreate 8-12 ordered tasks starting with go.mod & DB migrations, ending with unit tests. "
-        "Keep strictly config-driven (no hardcoded business names, numbers, or templates)."
-    )
-    raw = run_llm(sys_prompt, user_prompt, "Backlog", json_mode=True)
-    data = extract_json(raw)
-    if "tasks" not in data or not isinstance(data["tasks"], list):
-        raise ValueError("LLM did not return a valid 'tasks' list.")
-    save_json(backlog_file, data)
-    print(f"Created BACKLOG.json with {len(data['tasks'])} tasks.")
+    user_parts = [
+        f"### PROJECT_BRIEF.txt\n{trim(brief_text, 2500)}",
+        f"### Current Codebase (app/)\n{codebase_summary}",
+        f"### Existing Milestones\n{json.dumps(milestones_data, indent=2)}",
+        f"### Recent Run History\n{json.dumps(recent_history, indent=2)}",
+    ]
+    if state.get("last_error"):
+        user_parts.append(f"### Last Build/Test Error\n{state['last_error']}")
+    if docs_text:
+        user_parts.append(docs_text)
+
+    raw = run_llm(sys_prompt, "\n\n---\n\n".join(user_parts), "Planner", json_mode=True)
+    planned = extract_json(raw)
+    if "milestones" not in planned or not isinstance(planned["milestones"], list):
+        raise ValueError("Planner LLM did not return a valid 'milestones' list.")
+    return planned
 
 
+# ---------------------------------------------------------------------------
+# 5. Iterative Milestone Build -> Test -> Fix Engine
+# ---------------------------------------------------------------------------
 def main():
     project_name, brief_text = parse_brief()
     project_dir = Path("projects") / project_name
@@ -228,118 +283,162 @@ def main():
     app_dir.mkdir(parents=True, exist_ok=True)
 
     state_file = project_dir / "STATE.json"
-    backlog_file = project_dir / "BACKLOG.json"
+    milestones_file = project_dir / "MILESTONES.json"
     handover_file = project_dir / "HANDOVER.md"
 
-    state = load_json(state_file, {"status": "BUILDING", "runs": 0, "last_error": None})
-
-    # Step A: If no BACKLOG.json yet, generate it from completed Rounds 1-3
-    if not backlog_file.exists():
-        build_backlog(project_dir, brief_text, backlog_file)
-        state["status"] = "BUILDING"
-        state["runs"] = state.get("runs", 0) + 1
-        state["last_run_utc"] = datetime.now(timezone.utc).isoformat()
-        save_json(state_file, state)
-        return
-
-    backlog = load_json(backlog_file, {"tasks": []})
-    tasks = backlog.get("tasks", [])
-    last_error = state.get("last_error")
-
-    # Find current target task
-    pending = [t for t in tasks if t.get("status") != "DONE"]
-    if not pending and not last_error:
-        print(f"ALL TASKS DONE and build passing for '{project_name}'!")
-        state["status"] = "DONE"
-        save_json(state_file, state)
-        return
-
-    if last_error:
-        mode = "FIX"
-        target = next(
-            (t for t in tasks if t.get("id") == state.get("last_task_id")),
-            pending[0] if pending else tasks[-1],
-        )
-        print(f"=== FIX MODE | Task {target['id']}: {target['title']} ===")
-    else:
-        mode = "BUILD"
-        target = pending[0]
-        print(f"=== BUILD MODE | Task {target['id']}: {target['title']} ===")
-
-    # Gather existing file list (compact)
-    existing_files = [
-        str(p.relative_to(app_dir)) for p in sorted(app_dir.rglob("*")) if p.is_file()
-    ]
-    files_summary = "\n".join(existing_files) if existing_files else "(empty repo)"
-
-    # Gather current content of target files if they already exist
-    existing_snippets = []
-    for rel in target.get("files", []):
-        fp = app_dir / rel
-        if fp.exists():
-            content = trim(fp.read_text(encoding="utf-8"), 2500)
-            existing_snippets.append(f"### Existing {rel}\n{content}")
-
-    sys_prompt = (
-        "You are a Senior Go Backend Engineer writing production code directly into a repository. "
-        "Output ONLY valid JSON matching:\n"
-        '{"summary": "short 1-line summary", "files": [{"path": "relative/path.go", "content": "full file content"}]}\n'
-        "Rules: Zero hardcoding (use env/config). Write complete, compilable Go files."
+    state = load_json(
+        state_file,
+        {
+            "status": "PLANNING",
+            "runs": 0,
+            "last_error": None,
+            "last_milestone_id": None,
+            "consecutive_failures": 0,
+            "history": [],
+        },
     )
-    user_parts = [
-        f"### PROJECT_BRIEF.txt\n{trim(brief_text, 2000)}",
-        f"### Existing files in app/\n{files_summary}",
-        f"### CURRENT TASK ({mode})\n{json.dumps(target, indent=2)}",
-    ]
-    if existing_snippets:
-        user_parts.append("\n\n".join(existing_snippets))
-    if last_error:
-        user_parts.append(f"### BUILD/TEST ERROR TO FIX\n{last_error}")
+    milestones_data = load_json(milestones_file, {"planner_notes": "", "milestones": []})
+    milestones = milestones_data.get("milestones", [])
 
-    prompt_body = "\n\n---\n\n".join(user_parts)
-    raw = run_llm(sys_prompt, prompt_body, f"{mode} {target['id']}", json_mode=True)
-    result = extract_json(raw)
+    # Step A: Run adaptive planner on bootstrap or when stuck/empty
+    pending = [m for m in milestones if m.get("status") not in ("DONE", "BLOCKED")]
+    needs_replan = (
+        not milestones
+        or state.get("consecutive_failures", 0) >= 2
+        or (not pending and any(m.get("status") == "BLOCKED" for m in milestones))
+    )
 
-    written = []
-    for fobj in result.get("files", []):
-        rel_path = fobj["path"].lstrip("/")
-        dest = app_dir / rel_path
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_text(fobj["content"], encoding="utf-8")
-        written.append(rel_path)
-    print(f"Wrote {len(written)} files: {written}")
+    if needs_replan:
+        milestones_data = plan_milestones(project_dir, app_dir, brief_text, milestones_data, state)
+        milestones = milestones_data.get("milestones", [])
+        save_json(milestones_file, milestones_data)
+        pending = [m for m in milestones if m.get("status") not in ("DONE", "BLOCKED")]
 
-    # Step B: Verify real compilation & tests
-    ok, output = run_go_checks(app_dir)
-    print(f"Build check: ok={ok}\n{output}")
+        if not pending and not state.get("last_error"):
+            all_done = bool(milestones) and all(m.get("status") == "DONE" for m in milestones)
+            state["status"] = "DONE" if all_done else "BLOCKED"
+            save_json(state_file, state)
+            print(f"No pending milestones left for '{project_name}'. Status: {state['status']}")
+            return
 
-    ts = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    target = next((m for m in pending if m.get("status") == "ACTIVE"), pending[0])
+    target["status"] = "ACTIVE"
+    save_json(milestones_file, milestones_data)
+
+    # Step B: Iterative Build -> Test -> Fix loop within this milestone
+    written_all = []
+    last_summary = ""
+    ok = False
+    output = ""
+    mode = "FIX" if state.get("last_error") else "BUILD"
+
+    for iteration in range(1, MAX_INNER_ITERS + 1):
+        print(f"=== {mode} | Milestone {target['id']}: {target['title']} (iter {iteration}/{MAX_INNER_ITERS}) ===")
+        codebase_summary = inspect_codebase(app_dir)
+        existing_snippets = []
+        for rel in target.get("files", []):
+            fp = app_dir / rel
+            if fp.exists():
+                existing_snippets.append(
+                    f"### Existing {rel}\n{trim(fp.read_text(encoding='utf-8'), 2500)}"
+                )
+
+        sys_prompt = (
+            "You are a Senior Backend Engineer completing a single project milestone. "
+            "Output ONLY valid JSON matching:\n"
+            '{"summary": "short 1-line summary", "blocked": false, "blocker_reason": "", '
+            '"files": [{"path": "relative/path.go", "content": "full file content"}]}\n'
+            "Rules: Zero hardcoding (use env/config). Write complete, compilable files. No over-engineering."
+        )
+        user_parts = [
+            f"### PROJECT_BRIEF.txt\n{trim(brief_text, 2000)}",
+            f"### Current Codebase (app/)\n{codebase_summary}",
+            f"### ACTIVE MILESTONE ({mode})\n{json.dumps(target, indent=2)}",
+        ]
+        if existing_snippets:
+            user_parts.append("\n\n".join(existing_snippets))
+        if state.get("last_error"):
+            user_parts.append(f"### BUILD/TEST ERROR TO FIX\n{state['last_error']}")
+
+        raw = run_llm(
+            sys_prompt,
+            "\n\n---\n\n".join(user_parts),
+            f"{mode} {target['id']}#{iteration}",
+            json_mode=True,
+        )
+        result = extract_json(raw)
+        last_summary = result.get("summary", "")
+
+        if result.get("blocked"):
+            target["status"] = "BLOCKED"
+            output = result.get("blocker_reason", "Reported blocked by builder agent.")
+            ok = False
+            break
+
+        for fobj in result.get("files", []):
+            rel_path = fobj["path"].lstrip("/")
+            dest = app_dir / rel_path
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_text(fobj["content"], encoding="utf-8")
+            if rel_path not in written_all:
+                written_all.append(rel_path)
+
+        ok, output = run_go_checks(app_dir)
+        print(f"Build check (iter {iteration}): ok={ok}\n{output}")
+
+        if ok:
+            state["last_error"] = None
+            break
+
+        state["last_error"] = output
+        mode = "FIX"
+
+    # Step C: Update state, milestones, history, and HANDOVER.md
+    ts_iso = datetime.now(timezone.utc).isoformat()
+    ts_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     state["runs"] = state.get("runs", 0) + 1
-    state["last_task_id"] = target["id"]
-    state["last_run_utc"] = datetime.now(timezone.utc).isoformat()
+    state["last_milestone_id"] = target["id"]
+    state["last_run_utc"] = ts_iso
 
     if ok:
         target["status"] = "DONE"
         state["last_error"] = None
-        has_more = any(t.get("status") != "DONE" for t in tasks)
+        state["consecutive_failures"] = 0
+        has_more = any(m.get("status") not in ("DONE", "BLOCKED") for m in milestones)
         state["status"] = "BUILDING" if has_more else "DONE"
     else:
-        state["last_error"] = output
-        state["status"] = "FIXING"
+        state["consecutive_failures"] = state.get("consecutive_failures", 0) + 1
+        if state["consecutive_failures"] >= MAX_MILESTONE_FAILURES:
+            target["status"] = "BLOCKED"
+        state["status"] = "FIXING" if target["status"] != "BLOCKED" else "BLOCKED"
 
-    save_json(backlog_file, backlog)
+    history = state.get("history", [])
+    history.append({
+        "run": state["runs"],
+        "at": ts_iso,
+        "milestone": target["id"],
+        "mode": mode,
+        "ok": ok,
+        "summary": last_summary,
+        "files_written": written_all,
+        "error_excerpt": "" if ok else output[:400],
+    })
+    state["history"] = history[-MAX_HISTORY_ENTRIES:]
+
+    save_json(milestones_file, milestones_data)
     save_json(state_file, state)
 
-    done_count = sum(1 for t in tasks if t.get("status") == "DONE")
+    done_count = sum(1 for m in milestones if m.get("status") == "DONE")
     err_block = f"## Error to Fix Next Run\n```\n{output}\n```\n" if not ok else ""
     handover_text = (
         f"# HANDOVER - {project_name}\n"
-        f"**Updated (UTC):** {ts}\n"
-        f"**Mode:** {mode} | **Progress:** {done_count}/{len(tasks)} tasks DONE | **Status:** {state['status']}\n"
-        f"**Last Task:** {target['id']} - {target['title']}\n"
-        f"**Files Written:** {', '.join(written)}\n"
+        f"**Updated (UTC):** {ts_str}\n"
+        f"**Mode:** {mode} | **Progress:** {done_count}/{len(milestones)} milestones DONE | **Status:** {state['status']}\n"
+        f"**Last Milestone:** {target['id']} - {target['title']}\n"
+        f"**Files Written:** {', '.join(written_all) if written_all else '(none)'}\n"
         f"**Build Result:** {'PASS' if ok else 'FAIL'}\n\n"
-        f"## Last Note\n{result.get('summary', '')}\n\n"
+        f"## Planner Notes\n{milestones_data.get('planner_notes', '')}\n\n"
+        f"## Last Note\n{last_summary}\n\n"
         + err_block
     )
     handover_file.write_text(handover_text, encoding="utf-8")
