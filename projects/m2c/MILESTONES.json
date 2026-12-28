@@ -36,7 +36,7 @@
         "pkg/webhook/whatsapp.go"
       ],
       "acceptance_criteria": "Outbox worker dispatches transactional WhatsApp templates while strictly avoiding marketing trigger words, and inbound replies are correctly scored as HOT/WARM/COLD without import path mismatches.",
-      "status": "PENDING"
+      "status": "ACTIVE"
     },
     {
       "id": "M04",
