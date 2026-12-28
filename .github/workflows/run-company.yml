@@ -1,0 +1,43 @@
+name: AI Company Background Runner
+
+on:
+  schedule:
+    - cron: "0 */6 * * *" # Runs every 6 hours (UTC)
+  workflow_dispatch:       # Lets you trigger manually from GitHub app
+
+permissions:
+  contents: write          # Allows auto-commit of outputs and HANDOVER.md
+
+jobs:
+  run-round:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run AI Company (1 round)
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+        run: python company.py
+
+      - name: Commit outputs and HANDOVER.md
+        run: |
+          git config user.name "AI-Company-Bot"
+          git config user.email "bot@trieolabs.local"
+          git add projects/
+          if git diff --staged --quiet; then
+            echo "No new changes to commit."
+          else
+            git commit -m "chore(ai-company): complete round and update HANDOVER.md"
+            git push
+          fi
