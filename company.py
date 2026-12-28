@@ -1,3 +1,4 @@
+
 import os
 import json
 import re
@@ -190,6 +191,16 @@ def save_json(path: Path, data):
     path.write_text(json.dumps(data, indent=2), encoding="utf-8")
 
 
+def get_go_module_line(app_dir: Path) -> str:
+    go_mod_path = app_dir / "go.mod"
+    if go_mod_path.exists():
+        lines = go_mod_path.read_text(encoding="utf-8").splitlines()
+        for line in lines:
+            if line.strip().startswith("module "):
+                return line.strip()
+    return ""
+
+
 def inspect_codebase(app_dir: Path) -> str:
     files = [p for p in sorted(app_dir.rglob("*")) if p.is_file()]
     if not files:
@@ -214,7 +225,8 @@ def run_go_checks(app_dir: Path) -> tuple[bool, str]:
         proc = subprocess.run(cmd, cwd=app_dir, capture_output=True, text=True)
         if proc.returncode != 0:
             err = (proc.stdout + "\n" + proc.stderr).strip()
-            return False, f"Command {' '.join(cmd)} failed:\n{err[:2000]}"
+            # Keep the tail so actual compiler errors aren't lost after go: downloading lines
+            return False, f"Command {' '.join(cmd)} failed:\n{err[-2000:]}"
     return True, "go build & go test PASSED"
 
 
@@ -239,6 +251,7 @@ def plan_milestones(
 ) -> dict:
     print("=== PLANNER MODE | Reviewing codebase & run outcomes ===")
     codebase_summary = inspect_codebase(app_dir)
+    go_mod_line = get_go_module_line(app_dir)
     docs_text = load_round_docs(project_dir)
     recent_history = state.get("history", [])[-MAX_HISTORY_ENTRIES:]
 
@@ -260,6 +273,8 @@ def plan_milestones(
         f"### Existing Milestones\n{json.dumps(milestones_data, indent=2)}",
         f"### Recent Run History\n{json.dumps(recent_history, indent=2)}",
     ]
+    if go_mod_line:
+        user_parts.append(f"### EXACT GO MODULE PATH\n{go_mod_line}")
     if state.get("last_error"):
         user_parts.append(f"### Last Build/Test Error\n{state['last_error']}")
     if docs_text:
@@ -335,6 +350,7 @@ def main():
     for iteration in range(1, MAX_INNER_ITERS + 1):
         print(f"=== {mode} | Milestone {target['id']}: {target['title']} (iter {iteration}/{MAX_INNER_ITERS}) ===")
         codebase_summary = inspect_codebase(app_dir)
+        go_mod_line = get_go_module_line(app_dir)
         existing_snippets = []
         for rel in target.get("files", []):
             fp = app_dir / rel
@@ -348,13 +364,18 @@ def main():
             "Output ONLY valid JSON matching:\n"
             '{"summary": "short 1-line summary", "blocked": false, "blocker_reason": "", '
             '"files": [{"path": "relative/path.go", "content": "full file content"}]}\n'
-            "Rules: Zero hardcoding (use env/config). Write complete, compilable files. No over-engineering."
+            "Rules: Zero hardcoding (use env/config). Write complete, compilable files. "
+            "Always use the exact Go module path from go.mod for internal imports. No over-engineering."
         )
         user_parts = [
             f"### PROJECT_BRIEF.txt\n{trim(brief_text, 2000)}",
             f"### Current Codebase (app/)\n{codebase_summary}",
             f"### ACTIVE MILESTONE ({mode})\n{json.dumps(target, indent=2)}",
         ]
+        if go_mod_line:
+            user_parts.append(
+                f"### EXACT GO MODULE PATH (always use this prefix for internal imports)\n{go_mod_line}"
+            )
         if existing_snippets:
             user_parts.append("\n\n".join(existing_snippets))
         if state.get("last_error"):
