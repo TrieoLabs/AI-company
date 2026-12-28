@@ -1,0 +1,103 @@
+{
+  "tasks": [
+    {
+      "id": "T01",
+      "title": "Initialize Go Module and Database Migration Schema",
+      "files": [
+        "go.mod",
+        ".env.example",
+        "sql/migrations/000001_init_schema.up.sql",
+        "sql/migrations/000001_init_schema.down.sql"
+      ],
+      "description": "Initialize Go module setup and write raw SQL migrations for multi-tenant Postgres schema including tenants, leads, call_events, outbox_messages, scoring_rules, and business_hours tables.",
+      "status": "PENDING"
+    },
+    {
+      "id": "T02",
+      "title": "Implement Dynamic Configuration and Database Connection Manager",
+      "files": [
+        "pkg/config/config.go",
+        "pkg/db/db.go"
+      ],
+      "description": "Build environment variable config loader (strictly zero hardcoded tokens/secrets) and Postgres connection pool initializer using pgx/database/sql with connection lifecycle and health check methods.",
+      "status": "PENDING"
+    },
+    {
+      "id": "T03",
+      "title": "Create Storage Layer Repositories and Outbox Access",
+      "files": [
+        "pkg/repository/tenant.go",
+        "pkg/repository/leads.go",
+        "pkg/repository/outbox.go"
+      ],
+      "description": "Implement data repository methods for tenant lookup, transactional lead upserts with deduplication logic, call event logging, and atomic FOR UPDATE SKIP LOCKED outbox polling.",
+      "status": "PENDING"
+    },
+    {
+      "id": "T04",
+      "title": "Build Telephony Adapter Interface and Provider Webhook Handlers",
+      "files": [
+        "pkg/telephony/adapter.go",
+        "pkg/telephony/exotel.go",
+        "pkg/telephony/knowlarity.go",
+        "pkg/telephony/genericsip.go",
+        "cmd/server/handlers/telephony.go"
+      ],
+      "description": "Implement provider-agnostic TelephonyAdapter interface supporting Exotel, Knowlarity, and Generic SIP webhooks. Ingestion handler must respond HTTP 200 OK within 100ms and write pending outbound message to Outbox table.",
+      "status": "PENDING"
+    },
+    {
+      "id": "T05",
+      "title": "Implement Outbox Worker Engine and Meta WhatsApp Cloud Client",
+      "files": [
+        "pkg/whatsapp/client.go",
+        "pkg/whatsapp/validator.go",
+        "pkg/worker/outbox_worker.go"
+      ],
+      "description": "Create background Outbox worker polling pending messages. Include a Utility Template validator rejecting promotional words (to prevent Meta Marketing tier reclassification) and Meta Cloud API HTTP client.",
+      "status": "PENDING"
+    },
+    {
+      "id": "T06",
+      "title": "Implement Inbound WhatsApp Webhook and Go Rule Scorer Engine",
+      "files": [
+        "pkg/scorer/scorer.go",
+        "cmd/server/handlers/whatsapp.go"
+      ],
+      "description": "Create inbound WhatsApp webhook handler to capture caller replies. Build rule-based Lead Scorer engine matching incoming text against DB-configured dynamic regex keywords to assign HOT, WARM, or COLD priority tags.",
+      "status": "PENDING"
+    },
+    {
+      "id": "T07",
+      "title": "Implement Daily Evening Summary Cron and Outbox Dispatcher",
+      "files": [
+        "pkg/summary/summary.go",
+        "pkg/cron/cron.go"
+      ],
+      "description": "Build automated background scheduler calculating tenant metrics (total missed calls, WhatsApp conversion count, HOT leads) and generating daily summary reports dispatched through Outbox.",
+      "status": "PENDING"
+    },
+    {
+      "id": "T08",
+      "title": "Build Mobile-First Next.js Dashboard UI",
+      "files": [
+        "web/app/page.tsx",
+        "web/app/components/TodayCards.tsx",
+        "web/app/components/LeadList.tsx",
+        "web/lib/api.ts"
+      ],
+      "description": "Build mobile-optimized Next.js dashboard displaying Today summary cards, prioritized lead queue, direct action buttons (tel: phone calls and wa.me WhatsApp links), and manual lead status toggles.",
+      "status": "PENDING"
+    },
+    {
+      "id": "T09",
+      "title": "Write Automated Integration Tests and End-to-End Simulation",
+      "files": [
+        "tests/integration_test.go",
+        "Makefile"
+      ],
+      "description": "Add Go integration tests simulating complete pipeline: missed call webhook ingestion -> Outbox record creation -> mock WhatsApp message delivery -> inbound customer response -> dynamic lead scoring -> dashboard API validation.",
+      "status": "PENDING"
+    }
+  ]
+}
