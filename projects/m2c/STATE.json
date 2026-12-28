@@ -1,6 +1,8 @@
 {
   "round": 4,
-  "runs": 4,
-  "last_run_utc": "2026-12-28T07:05:05.591762+00:00",
-  "status": "BUILDING"
+  "runs": 5,
+  "last_run_utc": "2026-12-28T10:47:12.121402+00:00",
+  "status": "FIXING",
+  "last_task_id": "T01",
+  "last_error": "Command go test ./... failed:\ngo: warning: \"./...\" matched no packages\nno packages to test"
 }
