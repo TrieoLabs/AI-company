@@ -2,6 +2,7 @@ import os
 import json
 import re
 import time
+import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 import requests
@@ -18,23 +19,26 @@ GROQ_MODEL = os.getenv("GROQ_MODEL", "llama-3.1-8b-instant")
 OPENROUTER_MODEL = os.getenv("OPENROUTER_MODEL", "meta-llama/llama-3.2-3b-instruct:free")
 
 BRIEF_PATH = Path("PROJECT_BRIEF.txt")
-MAX_CONTEXT_CHARS = 12000
+MAX_CONTEXT_CHARS = 14000
 
 
 # ---------------------------------------------------------------------------
-# 2. Multi-Provider Fallback LLM Router (Gemini -> Groq -> OpenRouter)
+# 2. Multi-Provider Fallback LLM Router (with JSON mode support)
 # ---------------------------------------------------------------------------
-def call_gemini(system_prompt: str, user_prompt: str) -> str:
+def call_gemini(system_prompt: str, user_prompt: str, json_mode: bool = False) -> str:
     if not GEMINI_API_KEY:
         raise RuntimeError("GEMINI_API_KEY not set")
     url = (
         f"https://generativelanguage.googleapis.com/v1beta/models/"
         f"{GEMINI_MODEL}:generateContent?key={GEMINI_API_KEY}"
     )
+    gen_cfg = {"temperature": 0.2, "maxOutputTokens": 4096}
+    if json_mode:
+        gen_cfg["response_mime_type"] = "application/json"
     payload = {
         "system_instruction": {"parts": [{"text": system_prompt}]},
         "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
-        "generationConfig": {"temperature": 0.3, "maxOutputTokens": 2500},
+        "generationConfig": gen_cfg,
     }
     resp = requests.post(url, json=payload, timeout=180)
     if resp.status_code != 200:
@@ -42,7 +46,7 @@ def call_gemini(system_prompt: str, user_prompt: str) -> str:
     return resp.json()["candidates"][0]["content"]["parts"][0]["text"]
 
 
-def call_groq(system_prompt: str, user_prompt: str) -> str:
+def call_groq(system_prompt: str, user_prompt: str, json_mode: bool = False) -> str:
     if not GROQ_API_KEY:
         raise RuntimeError("GROQ_API_KEY not set")
     url = "https://api.groq.com/openai/v1/chat/completions"
@@ -56,16 +60,18 @@ def call_groq(system_prompt: str, user_prompt: str) -> str:
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_prompt},
         ],
-        "temperature": 0.3,
-        "max_tokens": 2500,
+        "temperature": 0.2,
+        "max_tokens": 3500,
     }
+    if json_mode:
+        payload["response_format"] = {"type": "json_object"}
     resp = requests.post(url, headers=headers, json=payload, timeout=90)
     if resp.status_code != 200:
         raise RuntimeError(f"Groq HTTP {resp.status_code}: {resp.text[:300]}")
     return resp.json()["choices"][0]["message"]["content"]
 
 
-def call_openrouter(system_prompt: str, user_prompt: str) -> str:
+def call_openrouter(system_prompt: str, user_prompt: str, json_mode: bool = False) -> str:
     if not OPENROUTER_API_KEY:
         raise RuntimeError("OPENROUTER_API_KEY not set")
     url = "https://openrouter.ai/api/v1/chat/completions"
@@ -79,8 +85,8 @@ def call_openrouter(system_prompt: str, user_prompt: str) -> str:
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_prompt},
         ],
-        "temperature": 0.3,
-        "max_tokens": 2500,
+        "temperature": 0.2,
+        "max_tokens": 3500,
     }
     resp = requests.post(url, headers=headers, json=payload, timeout=90)
     if resp.status_code != 200:
@@ -88,7 +94,7 @@ def call_openrouter(system_prompt: str, user_prompt: str) -> str:
     return resp.json()["choices"][0]["message"]["content"]
 
 
-def run_llm(system_prompt: str, user_prompt: str, label: str) -> str:
+def run_llm(system_prompt: str, user_prompt: str, label: str, json_mode: bool = False) -> str:
     providers = [
         ("Gemini", call_gemini),
         ("Groq", call_groq),
@@ -97,8 +103,8 @@ def run_llm(system_prompt: str, user_prompt: str, label: str) -> str:
     errors = []
     for name, fn in providers:
         try:
-            print(f"[{label}] Calling {name}...")
-            out = fn(system_prompt, user_prompt)
+            print(f"[{label}] Calling {name} (json={json_mode})...")
+            out = fn(system_prompt, user_prompt, json_mode=json_mode)
             print(f"[{label}] Success via {name} ({len(out)} chars)")
             time.sleep(2)
             return out.strip()
@@ -109,204 +115,195 @@ def run_llm(system_prompt: str, user_prompt: str, label: str) -> str:
 
 
 # ---------------------------------------------------------------------------
-# 3. Brief & State Helpers
+# 3. Helpers
 # ---------------------------------------------------------------------------
 def parse_brief() -> tuple[str, str]:
-    if not BRIEF_PATH.exists():
-        raise FileNotFoundError("PROJECT_BRIEF.txt not found.")
     text = BRIEF_PATH.read_text(encoding="utf-8")
-    match = re.search(
-        r"^PROJECT_NAME:\s*(.+)$", text, flags=re.MULTILINE | re.IGNORECASE
-    )
-    project_name = match.group(1).strip() if match else "default-project"
-    project_name = re.sub(r"[^a-zA-Z0-9_-]", "-", project_name)
-    return project_name, text
+    match = re.search(r"^PROJECT_NAME:\s*(.+)$", text, flags=re.MULTILINE | re.IGNORECASE)
+    name = match.group(1).strip() if match else "default-project"
+    return re.sub(r"[^a-zA-Z0-9_-]", "-", name), text
 
 
 def trim(text: str, limit: int = MAX_CONTEXT_CHARS) -> str:
     if len(text) <= limit:
         return text
     half = limit // 2
-    return text[:half] + "\n\n...[trimmed for context budget]...\n\n" + text[-half:]
+    return text[:half] + "\n\n...[trimmed]...\n\n" + text[-half:]
 
 
-def load_state(state_file: Path) -> dict:
-    if state_file.exists():
-        return json.loads(state_file.read_text(encoding="utf-8"))
-    return {"round": 1, "runs": 0, "last_run_utc": None}
+def extract_json(raw: str) -> dict:
+    cleaned = re.sub(r"^```(?:json)?\s*", "", raw.strip(), flags=re.IGNORECASE)
+    cleaned = re.sub(r"\s*```$", "", cleaned)
+    return json.loads(cleaned)
 
 
-def save_state(state_file: Path, state: dict):
-    state_file.write_text(json.dumps(state, indent=2), encoding="utf-8")
+def run_go_checks(app_dir: Path) -> tuple[bool, str]:
+    """Runs go build and go test if go.mod exists."""
+    if not (app_dir / "go.mod").exists():
+        return True, "No go.mod yet; skipping Go build check."
+    for cmd in [["go", "mod", "tidy"], ["go", "build", "./..."], ["go", "test", "./..."]]:
+        proc = subprocess.run(cmd, cwd=app_dir, capture_output=True, text=True)
+        if proc.returncode != 0:
+            err = (proc.stdout + "\n" + proc.stderr).strip()
+            return False, f"Command {' '.join(cmd)} failed:\n{err[:2000]}"
+    return True, "go build & go test PASSED"
+
+
+def load_json(path: Path, default):
+    if path.exists():
+        return json.loads(path.read_text(encoding="utf-8"))
+    return default
+
+
+def save_json(path: Path, data):
+    path.write_text(json.dumps(data, indent=2), encoding="utf-8")
 
 
 # ---------------------------------------------------------------------------
-# 4. Lean 6-Agent Core Process (1 Round per Workflow Run)
+# 4. Continuous Build -> Test -> Fix Engine
 # ---------------------------------------------------------------------------
-ROUNDS = [
-    {
-        "num": 1,
-        "output_file": "01_VISION_AND_PRD.md",
-        "role": "Product Manager & Domain Lead",
-        "system": (
-            "You are the Product Manager of a lean AI IT Company. "
-            "Turn the brief into a sharp, non-bloated PRD focused on P0 revenue features. "
-            "Challenge weak assumptions directly. Strictly enforce zero hardcoding."
-        ),
-        "task": (
-            "Read the PROJECT_BRIEF and any previous HANDOVER. Produce:\n"
-            "1. Clear P0 scope vs explicitly deferred P1/P2.\n"
-            "2. Exact user flows and edge cases.\n"
-            "3. Config-driven parameters (what lives in DB/env/config).\n"
-            "4. Measurable acceptance criteria."
-        ),
-    },
-    {
-        "num": 2,
-        "output_file": "02_ARCH_DEBATE.md",
-        "role": "Principal Architect (challenged by DevOps/Cost Lead)",
-        "system": (
-            "You are a Principal Backend Architect debating with a pragmatic Cost/DevOps Lead. "
-            "Both voices must appear explicitly in the output: disagree on over-engineering, "
-            "single points of failure, API costs, and compliance risks, then converge on the simplest solid design."
-        ),
-        "task": (
-            "Review the PROJECT_BRIEF and 01_VISION_AND_PRD.md. Produce:\n"
-            "1. Architecture debate (risks & simpler alternatives).\n"
-            "2. Exact folder layout and database schema (SQL DDL).\n"
-            "3. External integration adapters (webhooks, retry/outbox, auth).\n"
-            "4. Exact API endpoints (method, path, request/response JSON)."
-        ),
-    },
-    {
-        "num": 3,
-        "output_file": "03_TASK_BREAKDOWN.md",
-        "role": "Technical Manager",
-        "system": (
-            "You are a Technical Manager planning sprints for a solo owner with 2-3 hours/day. "
-            "Break work into tiny, testable, copy-pasteable coding tasks."
-        ),
-        "task": (
-            "Based on 01_VISION_AND_PRD.md and 02_ARCH_DEBATE.md, produce a numbered day-by-day "
-            "execution plan (Day 1 to Day 7) with exact file paths, deliverables, and test commands for each day."
-        ),
-    },
-    {
-        "num": 4,
-        "output_file": "04_BACKEND_BUILD.md",
-        "role": "Senior Backend Engineer",
-        "system": (
-            "You are a Senior Backend Engineer. Write clean, runnable, config-driven code with no hardcoded "
-            "secrets, messages, or business names. Include exact file paths and test commands."
-        ),
-        "task": (
-            "Following 02_ARCH_DEBATE.md and 03_TASK_BREAKDOWN.md, generate the core P0 backend files "
-            "(config loader, DB migration/schema, webhook handler, outbox worker, scoring logic). "
-            "Output full code blocks labeled with their exact file path."
-        ),
-    },
-    {
-        "num": 5,
-        "output_file": "05_FRONTEND_AND_QA.md",
-        "role": "Frontend Engineer + Strict QA Reviewer",
-        "system": (
-            "You are a Frontend Engineer followed by a strict QA Reviewer who actively tries to BLOCK the build "
-            "for hardcoding, security bugs, missing error handling, or breaking changes."
-        ),
-        "task": (
-            "Part A: Provide the mobile-first MVP UI structure and core page code.\n"
-            "Part B (QA GATE): Audit 04_BACKEND_BUILD.md line-by-line for hardcoding, race conditions, "
-            "webhook verification bugs, retry flaws, and missing tests. Mark status as PASS or BLOCK with exact fixes."
-        ),
-    },
-    {
-        "num": 6,
-        "output_file": "06_GTM_AND_LAUNCH.md",
-        "role": "Sales & Growth Lead",
-        "system": (
-            "You are a pragmatic B2B Sales & Growth Lead in India focused on fast first paying customers "
-            "with zero ad spend."
-        ),
-        "task": (
-            "Produce:\n"
-            "1. Simple pricing tiers with estimated per-customer unit economics.\n"
-            "2. Exact cold WhatsApp / in-person pitch script for the first target vertical.\n"
-            "3. Onboarding checklist for Customer #1.\n"
-            "4. 7-day outreach target to land the first 3 paying pilots."
-        ),
-    },
-]
+def build_backlog(project_dir: Path, brief_text: str, backlog_file: Path):
+    print("=== Bootstrapping BACKLOG.json from Rounds 1-3 ===")
+    docs = []
+    for fname in ["01_VISION_AND_PRD.md", "02_ARCH_DEBATE.md", "03_TASK_BREAKDOWN.md"]:
+        p = project_dir / fname
+        if p.exists():
+            docs.append(f"### {fname}\n{trim(p.read_text(encoding='utf-8'), 4000)}")
+
+    sys_prompt = (
+        "You are a Principal Technical Manager. Convert the PRD, Architecture, and Task Breakdown "
+        "into a strict, ordered JSON backlog of small, concrete coding tasks for a lean Go + Postgres MVP. "
+        "Output ONLY valid JSON matching: "
+        '{"tasks": [{"id": "T01", "title": "...", "files": ["go.mod", "..."], "description": "...", "status": "PENDING"}]}'
+    )
+    user_prompt = (
+        f"### PROJECT_BRIEF.txt\n{brief_text}\n\n"
+        + "\n\n".join(docs)
+        + "\n\nCreate 8-12 ordered tasks starting with go.mod & DB migrations, ending with unit tests. "
+        "Keep strictly config-driven (no hardcoded business names, numbers, or templates)."
+    )
+    raw = run_llm(sys_prompt, user_prompt, "Backlog", json_mode=True)
+    data = extract_json(raw)
+    if "tasks" not in data or not isinstance(data["tasks"], list):
+        raise ValueError("LLM did not return a valid 'tasks' list.")
+    save_json(backlog_file, data)
+    print(f"Created BACKLOG.json with {len(data['tasks'])} tasks.")
 
 
 def main():
     project_name, brief_text = parse_brief()
     project_dir = Path("projects") / project_name
+    app_dir = project_dir / "app"
     project_dir.mkdir(parents=True, exist_ok=True)
+    app_dir.mkdir(parents=True, exist_ok=True)
 
     state_file = project_dir / "STATE.json"
+    backlog_file = project_dir / "BACKLOG.json"
     handover_file = project_dir / "HANDOVER.md"
-    state = load_state(state_file)
 
-    current_round_num = state["round"]
-    if current_round_num > len(ROUNDS):
-        print(f"All {len(ROUNDS)} rounds done for '{project_name}'. Reset STATE.json to rerun.")
+    state = load_json(state_file, {"status": "BUILDING", "runs": 0, "last_error": None})
+
+    # Step A: If no BACKLOG.json yet, generate it from completed Rounds 1-3
+    if not backlog_file.exists():
+        build_backlog(project_dir, brief_text, backlog_file)
+        state["status"] = "BUILDING"
+        state["runs"] = state.get("runs", 0) + 1
+        state["last_run_utc"] = datetime.now(timezone.utc).isoformat()
+        save_json(state_file, state)
         return
 
-    round_cfg = ROUNDS[current_round_num - 1]
-    rnum = round_cfg["num"]
-    rfile = round_cfg["output_file"]
-    rrole = round_cfg["role"]
-    print(f"=== Running Project: {project_name} | Round {rnum}/{len(ROUNDS)} ({rrole}) ===")
+    backlog = load_json(backlog_file, {"tasks": []})
+    tasks = backlog.get("tasks", [])
+    last_error = state.get("last_error")
 
-    context_parts = [f"### PROJECT_BRIEF.txt\n{brief_text}"]
-    if handover_file.exists():
-        prev_handover = handover_file.read_text(encoding="utf-8")
-        context_parts.append(f"### PREVIOUS HANDOVER.md\n{prev_handover}")
+    # Find current target task
+    pending = [t for t in tasks if t.get("status") != "DONE"]
+    if not pending and not last_error:
+        print(f"ALL TASKS DONE and build passing for '{project_name}'!")
+        state["status"] = "DONE"
+        save_json(state_file, state)
+        return
 
-    for prev_file in sorted(project_dir.glob("0*.md")):
-        if prev_file.name != rfile:
-            content = prev_file.read_text(encoding="utf-8")
-            context_parts.append(f"### {prev_file.name}\n{trim(content, 2500)}")
+    if last_error:
+        mode = "FIX"
+        target = next((t for t in tasks if t.get("id") == state.get("last_task_id")), pending[0] if pending else tasks[-1])
+        print(f"=== FIX MODE | Task {target['id']}: {target['title']} ===")
+    else:
+        mode = "BUILD"
+        target = pending[0]
+        print(f"=== BUILD MODE | Task {target['id']}: {target['title']} ===")
 
-    joined = trim("\n\n---\n\n".join(context_parts))
-    user_prompt = joined + f"\n\n---\n\n### YOUR TASK\n{round_cfg['task']}"
+    # Gather existing file list (compact)
+    existing_files = [str(p.relative_to(app_dir)) for p in sorted(app_dir.rglob("*")) if p.is_file()]
+    files_summary = "\n".join(existing_files) if existing_files else "(empty repo)"
 
-    result = run_llm(round_cfg["system"], user_prompt, f"Round {rnum}")
+    # Gather current content of target files if they already exist
+    existing_snippets = []
+    for rel in target.get("files", []):
+        fp = app_dir / rel
+        if fp.exists():
+            existing_snippets.append(f"### Existing {rel}\n{trim(fp.read_text(encoding='utf-8'), 2500)}")
+
+    sys_prompt = (
+        "You are a Senior Go Backend Engineer writing production code directly into a repository. "
+        "Output ONLY valid JSON matching:\n"
+        '{"summary": "short 1-line summary", "files": [{"path": "relative/path.go", "content": "full file content"}]}\n'
+        "Rules: Zero hardcoding (use env/config). Write complete, compilable Go files."
+    )
+    user_parts = [
+        f"### PROJECT_BRIEF.txt\n{trim(brief_text, 2000)}",
+        f"### Existing files in app/\n{files_summary}",
+        f"### CURRENT TASK ({mode})\n{json.dumps(target, indent=2)}",
+    ]
+    if existing_snippets:
+        user_parts.append("\n\n".join(existing_snippets))
+    if last_error:
+        user_parts.append(f"### BUILD/TEST ERROR TO FIX\n{last_error}")
+
+    raw = run_llm(sys_prompt, "\n\n---\n\n".join(user_parts), f"{mode} {target['id']}", json_mode=True)
+    result = extract_json(raw)
+
+    written = []
+    for fobj in result.get("files", []):
+        rel_path = fobj["path"].lstrip("/")
+        dest = app_dir / rel_path
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text(fobj["content"], encoding="utf-8")
+        written.append(rel_path)
+    print(f"Wrote {len(written)} files: {written}")
+
+    # Step B: Verify real compilation & tests
+    ok, output = run_go_checks(app_dir)
+    print(f"Build check: ok={ok}\n{output}")
 
     ts = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
-    out_path = project_dir / rfile
-    header = (
-        f"# Round {rnum}: {rrole}\n"
-        f"**Project:** `{project_name}`  \n"
-        f"**Generated (UTC):** {ts}\n\n---\n\n"
-    )
-    out_path.write_text(header + result + "\n", encoding="utf-8")
-    print(f"Saved: {out_path}")
-
-    handover_prompt = (
-        f"Summarize Round {rnum} below in 8-12 crisp bullet points for the next run. "
-        f"Include: key decisions locked, unresolved risks, and focus for Round {current_round_num + 1}.\n\n"
-        + trim(result, 6000)
-    )
-    handover_summary = run_llm(
-        "You are a concise Technical Manager writing a daily HANDOVER.md. No fluff.",
-        handover_prompt,
-        "Handover",
-    )
-    handover_text = (
-        f"# HANDOVER - {project_name}\n"
-        f"**Last Round:** {rnum}/{len(ROUNDS)} ({rfile})\n"
-        f"**Updated (UTC):** {ts}\n\n"
-        + handover_summary
-        + "\n"
-    )
-    handover_file.write_text(handover_text, encoding="utf-8")
-
-    state["round"] = current_round_num + 1
     state["runs"] = state.get("runs", 0) + 1
+    state["last_task_id"] = target["id"]
     state["last_run_utc"] = datetime.now(timezone.utc).isoformat()
-    save_state(state_file, state)
-    print(f"Updated STATE.json -> next round is {state['round']}")
+
+    if ok:
+        target["status"] = "DONE"
+        state["last_error"] = None
+        state["status"] = "BUILDING" if any(t.get("status") != "DONE" for t in tasks) else "DONE"
+    else:
+        state["last_error"] = output
+        state["status"] = "FIXING"
+
+    save_json(backlog_file, backlog)
+    save_json(state_file, state)
+
+    done_count = sum(1 for t in tasks if t.get("status") == "DONE")
+    handover_file.write_text(
+        f"# HANDOVER - {project_name}\n"
+        f"**Updated (UTC):** {ts}\n"
+        f"**Mode:** {mode} | **Progress:** {done_count}/{len(tasks)} tasks DONE | **Status:** {state['status']}\n"
+        f"**Last Task:** {target['id']} - {target['title']}\n"
+        f"**Files Written:** {', '.join(written)}\n"
+        f"**Build Result:** {'PASS' if ok else 'FAIL'}\n\n"
+        f"## Last Note\n{result.get('summary', '')}\n\n"
+        + (f"## Error to Fix Next Run\n```\n{output}\n```\n" if not ok else ""),
+        encoding="utf-8",
+    )
 
 
 if __name__ == "__main__":
