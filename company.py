@@ -35,7 +35,7 @@ def call_gemini(system_prompt: str, user_prompt: str, json_mode: bool = False) -
         f"https://generativelanguage.googleapis.com/v1beta/models/"
         f"{GEMINI_MODEL}:generateContent?key={GEMINI_API_KEY}"
     )
-    gen_cfg = {"temperature": 0.2, "maxOutputTokens": 4096}
+    gen_cfg = {"temperature": 0.2, "maxOutputTokens": 8192}
     if json_mode:
         gen_cfg["response_mime_type"] = "application/json"
     payload = {
@@ -82,7 +82,7 @@ def call_groq(system_prompt: str, user_prompt: str, json_mode: bool = False) -> 
                 {"role": "user", "content": user_prompt},
             ],
             "temperature": 0.2,
-            "max_tokens": 3500,
+            "max_tokens": 4096,
         }
         if json_mode:
             payload["response_format"] = {"type": "json_object"}
@@ -122,7 +122,7 @@ def call_openrouter(system_prompt: str, user_prompt: str, json_mode: bool = Fals
                 {"role": "user", "content": user_prompt},
             ],
             "temperature": 0.2,
-            "max_tokens": 3500,
+            "max_tokens": 4096,
         }
         resp = requests.post(url, headers=headers, json=payload, timeout=90)
         if resp.status_code == 200:
@@ -360,13 +360,25 @@ def main():
         if state.get("last_error"):
             user_parts.append(f"### BUILD/TEST ERROR TO FIX\n{state['last_error']}")
 
-        raw = run_llm(
-            sys_prompt,
-            "\n\n---\n\n".join(user_parts),
-            f"{mode} {target['id']}#{iteration}",
-            json_mode=True,
-        )
-        result = extract_json(raw)
+        try:
+            raw = run_llm(
+                sys_prompt,
+                "\n\n---\n\n".join(user_parts),
+                f"{mode} {target['id']}#{iteration}",
+                json_mode=True,
+            )
+            result = extract_json(raw)
+        except json.JSONDecodeError as e:
+            print(f"[JSON Error on iter {iteration}]: {e}")
+            state["last_error"] = (
+                f"Previous response returned invalid/truncated JSON ({e}). "
+                "Output smaller, more concise files and strictly valid JSON."
+            )
+            ok = False
+            output = state["last_error"]
+            mode = "FIX"
+            continue
+
         last_summary = result.get("summary", "")
 
         if result.get("blocked"):
