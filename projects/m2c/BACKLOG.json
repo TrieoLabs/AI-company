@@ -10,7 +10,7 @@
         "sql/migrations/000001_init_schema.down.sql"
       ],
       "description": "Initialize Go module setup and write raw SQL migrations for multi-tenant Postgres schema including tenants, leads, call_events, outbox_messages, scoring_rules, and business_hours tables.",
-      "status": "PENDING"
+      "status": "DONE"
     },
     {
       "id": "T02",
