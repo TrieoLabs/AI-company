@@ -14,8 +14,8 @@ GROQ_API_KEY = os.getenv("GROQ_API_KEY", "").strip()
 OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY", "").strip()
 
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash")
-GROQ_MODEL = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")
-OPENROUTER_MODEL = os.getenv("OPENROUTER_MODEL", "meta-llama/llama-3.3-70b-instruct:free")
+GROQ_MODEL = os.getenv("GROQ_MODEL", "llama-3.1-8b-instant")
+OPENROUTER_MODEL = os.getenv("OPENROUTER_MODEL", "meta-llama/llama-3.2-3b-instruct:free")
 
 BRIEF_PATH = Path("PROJECT_BRIEF.txt")
 MAX_CONTEXT_CHARS = 12000
@@ -31,12 +31,11 @@ def call_gemini(system_prompt: str, user_prompt: str) -> str:
     payload = {
         "system_instruction": {"parts": [{"text": system_prompt}]},
         "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
-        "generationConfig": {"temperature": 0.3, "maxOutputTokens": 4096},
+        "generationConfig": {"temperature": 0.3, "maxOutputTokens": 2500},
     }
-    resp = requests.post(url, json=payload, timeout=90)
-    if resp.status_code in (429, 500, 502, 503, 504):
-        raise RuntimeError(f"Gemini transient HTTP {resp.status_code}: {resp.text[:200]}")
-    resp.raise_for_status()
+    resp = requests.post(url, json=payload, timeout=180)
+    if resp.status_code != 200:
+        raise RuntimeError(f"Gemini HTTP {resp.status_code}: {resp.text[:300]}")
     return resp.json()["candidates"][0]["content"]["parts"][0]["text"]
 
 
@@ -52,12 +51,11 @@ def call_groq(system_prompt: str, user_prompt: str) -> str:
             {"role": "user", "content": user_prompt},
         ],
         "temperature": 0.3,
-        "max_tokens": 3000,
+        "max_tokens": 2500,
     }
-    resp = requests.post(url, headers=headers, json=payload, timeout=60)
-    if resp.status_code in (429, 500, 502, 503, 504):
-        raise RuntimeError(f"Groq transient HTTP {resp.status_code}: {resp.text[:200]}")
-    resp.raise_for_status()
+    resp = requests.post(url, headers=headers, json=payload, timeout=90)
+    if resp.status_code != 200:
+        raise RuntimeError(f"Groq HTTP {resp.status_code}: {resp.text[:300]}")
     return resp.json()["choices"][0]["message"]["content"]
 
 
@@ -76,12 +74,11 @@ def call_openrouter(system_prompt: str, user_prompt: str) -> str:
             {"role": "user", "content": user_prompt},
         ],
         "temperature": 0.3,
-        "max_tokens": 3000,
+        "max_tokens": 2500,
     }
     resp = requests.post(url, headers=headers, json=payload, timeout=90)
-    if resp.status_code in (429, 500, 502, 503, 504):
-        raise RuntimeError(f"OpenRouter transient HTTP {resp.status_code}: {resp.text[:200]}")
-    resp.raise_for_status()
+    if resp.status_code != 200:
+        raise RuntimeError(f"OpenRouter HTTP {resp.status_code}: {resp.text[:300]}")
     return resp.json()["choices"][0]["message"]["content"]
 
 
@@ -284,18 +281,4 @@ def main():
     handover_file.write_text(
         f"# HANDOVER — {project_name}\n"
         f"**Last Completed Round:** {round_cfg['num']}/{len(ROUNDS)} (`{round_cfg['output_file']}`)\n"
-        f"**Updated (UTC):** {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}\n\n"
-        + handover_summary
-        + "\n",
-        encoding="utf-8",
-    )
-
-    state["round"] = current_round_num + 1
-    state["runs"] = state.get("runs", 0) + 1
-    state["last_run_utc"] = datetime.now(timezone.utc).isoformat()
-    save_state(state_file, state)
-    print(f"Updated STATE.json -> next round is {state['round']}")
-
-
-if __name__ == "__main__":
-    main()
+        f"**Updated (UTC):**
