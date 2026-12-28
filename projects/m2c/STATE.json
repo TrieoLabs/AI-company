@@ -2,11 +2,11 @@
   "round": 4,
   "runs": 14,
   "last_run_utc": "2026-12-28T15:49:49.433348+00:00",
-  "status": "BLOCKED",
+  "status": "BUILDING",
   "last_task_id": "T01",
   "last_error": "Command go mod tidy failed:\ngo: finding module for package github.com/trieoLabs/m2c/pkg/rules\ngo: downloading github.com/trieoLabs/m2c v0.0.0-20261228133255-7c0b9fdaa41e\ngo: found github.com/trieoLabs/m2c/pkg/rules in github.com/trieoLabs/m2c v0.0.0-20261228133255-7c0b9fdaa41e\ngo: github.com/your-org/m2c/pkg/webhook imports\n\tgithub.com/trieoLabs/m2c/pkg/rules: github.com/trieoLabs/m2c@v0.0.0-20261228133255-7c0b9fdaa41e: parsing go.mod:\n\tmodule declares its path as: github.com/your-org/m2c\n\t        but was required as: github.com/trieoLabs/m2c",
   "last_milestone_id": "M03",
-  "consecutive_failures": 6,
+  "consecutive_failures": 0,
   "history": [
     {
       "run": 8,
