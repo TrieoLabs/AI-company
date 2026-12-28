@@ -27,7 +27,10 @@ MAX_CONTEXT_CHARS = 12000
 def call_gemini(system_prompt: str, user_prompt: str) -> str:
     if not GEMINI_API_KEY:
         raise RuntimeError("GEMINI_API_KEY not set")
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent?key={GEMINI_API_KEY}"
+    url = (
+        f"https://generativelanguage.googleapis.com/v1beta/models/"
+        f"{GEMINI_MODEL}:generateContent?key={GEMINI_API_KEY}"
+    )
     payload = {
         "system_instruction": {"parts": [{"text": system_prompt}]},
         "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
@@ -43,7 +46,10 @@ def call_groq(system_prompt: str, user_prompt: str) -> str:
     if not GROQ_API_KEY:
         raise RuntimeError("GROQ_API_KEY not set")
     url = "https://api.groq.com/openai/v1/chat/completions"
-    headers = {"Authorization": f"Bearer {GROQ_API_KEY}", "Content-Type": "application/json"}
+    headers = {
+        "Authorization": f"Bearer {GROQ_API_KEY}",
+        "Content-Type": "application/json",
+    }
     payload = {
         "model": GROQ_MODEL,
         "messages": [
@@ -109,7 +115,9 @@ def parse_brief() -> tuple[str, str]:
     if not BRIEF_PATH.exists():
         raise FileNotFoundError("PROJECT_BRIEF.txt not found.")
     text = BRIEF_PATH.read_text(encoding="utf-8")
-    match = re.search(r"^PROJECT_NAME:\s*(.+)$", text, flags=re.MULTILINE | re.IGNORECASE)
+    match = re.search(
+        r"^PROJECT_NAME:\s*(.+)$", text, flags=re.MULTILINE | re.IGNORECASE
+    )
     project_name = match.group(1).strip() if match else "default-project"
     project_name = re.sub(r"[^a-zA-Z0-9_-]", "-", project_name)
     return project_name, text
@@ -118,7 +126,8 @@ def parse_brief() -> tuple[str, str]:
 def trim(text: str, limit: int = MAX_CONTEXT_CHARS) -> str:
     if len(text) <= limit:
         return text
-    return text[: limit // 2] + "\n\n...[trimmed for context budget]...\n\n" + text[-limit // 2 :]
+    half = limit // 2
+    return text[:half] + "\n\n...[trimmed for context budget]...\n\n" + text[-half:]
 
 
 def load_state(state_file: Path) -> dict:
@@ -158,7 +167,7 @@ ROUNDS = [
         "role": "Principal Architect (challenged by DevOps/Cost Lead)",
         "system": (
             "You are a Principal Backend Architect debating with a pragmatic Cost/DevOps Lead. "
-            "Both voices must appear explicitly in the output—disagree on over-engineering, "
+            "Both voices must appear explicitly in the output: disagree on over-engineering, "
             "single points of failure, API costs, and compliance risks, then converge on the simplest solid design."
         ),
         "task": (
@@ -240,37 +249,43 @@ def main():
 
     current_round_num = state["round"]
     if current_round_num > len(ROUNDS):
-        print(f"All {len(ROUNDS)} rounds already completed for '{project_name}'. Reset STATE.json to rerun.")
+        print(f"All {len(ROUNDS)} rounds done for '{project_name}'. Reset STATE.json to rerun.")
         return
 
     round_cfg = ROUNDS[current_round_num - 1]
-    print(f"=== Running Project: {project_name} | Round {round_cfg['num']}/{len(ROUNDS)} ({round_cfg['role']}) ===")
+    rnum = round_cfg["num"]
+    rfile = round_cfg["output_file"]
+    rrole = round_cfg["role"]
+    print(f"=== Running Project: {project_name} | Round {rnum}/{len(ROUNDS)} ({rrole}) ===")
 
     context_parts = [f"### PROJECT_BRIEF.txt\n{brief_text}"]
     if handover_file.exists():
-        context_parts.append(f"### PREVIOUS HANDOVER.md\n{handover_file.read_text(encoding='utf-8')}")
+        prev_handover = handover_file.read_text(encoding="utf-8")
+        context_parts.append(f"### PREVIOUS HANDOVER.md\n{prev_handover}")
 
     for prev_file in sorted(project_dir.glob("0*.md")):
-        if prev_file.name != round_cfg["output_file"]:
+        if prev_file.name != rfile:
             content = prev_file.read_text(encoding="utf-8")
             context_parts.append(f"### {prev_file.name}\n{trim(content, 2500)}")
 
-    user_prompt = trim("\n\n---\n\n".join(context_parts)) + f"\n\n---\n\n### YOUR TASK\n{round_cfg['task']}"
+    joined = trim("\n\n---\n\n".join(context_parts))
+    user_prompt = joined + f"\n\n---\n\n### YOUR TASK\n{round_cfg['task']}"
 
-    result = run_llm(round_cfg["system"], user_prompt, f"Round {round_cfg['num']}")
+    result = run_llm(round_cfg["system"], user_prompt, f"Round {rnum}")
 
-    out_path = project_dir / round_cfg["output_file"]
+    ts = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    out_path = project_dir / rfile
     header = (
-        f"# Round {round_cfg['num']}: {round_cfg['role']}\n"
+        f"# Round {rnum}: {rrole}\n"
         f"**Project:** `{project_name}`  \n"
-        f"**Generated (UTC):** {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}\n\n---\n\n"
+        f"**Generated (UTC):** {ts}\n\n---\n\n"
     )
     out_path.write_text(header + result + "\n", encoding="utf-8")
     print(f"Saved: {out_path}")
 
     handover_prompt = (
-        f"Summarize the completed Round {round_cfg['num']} output below in 8-12 crisp bullet points for the next run. "
-        f"Include: key decisions locked, unresolved risks, and exact focus for Round {current_round_num + 1}.\n\n"
+        f"Summarize Round {rnum} below in 8-12 crisp bullet points for the next run. "
+        f"Include: key decisions locked, unresolved risks, and focus for Round {current_round_num + 1}.\n\n"
         + trim(result, 6000)
     )
     handover_summary = run_llm(
@@ -278,7 +293,14 @@ def main():
         handover_prompt,
         "Handover",
     )
-    handover_file.write_text(
-        f"# HANDOVER — {project_name}\n"
-        f"**Last Completed Round:** {round_cfg['num']}/{len(ROUNDS)} (`{round_cfg['output_file']}`)\n"
-        f"**Updated (UTC):**
+    handover_text = (
+        f"# HANDOVER - {project_name}\n"
+        f"**Last Round:** {rnum}/{len(ROUNDS)} ({rfile})\n"
+        f"**Updated (UTC):** {ts}\n\n"
+        + handover_summary
+        + "\n"
+    )
+    handover_file.write_text(handover_text, encoding="utf-8")
+
+    state["round"] = current_round_num + 1
+    state["runs"] = state.get("runs", 0) + 1
