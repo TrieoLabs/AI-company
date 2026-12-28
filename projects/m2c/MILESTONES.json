@@ -1,5 +1,5 @@
 {
-  "planner_notes": "We are resolving the Go build issue where internal packages like pkg/webhook/whatsapp.go attempted to import 'm2c/pkg/rules' using the module root name instead of the correct module import path defined in go.mod. Fixing package references and ensuring all modules compile cleanly.",
+  "planner_notes": "We are resolving the Go build issue where internal packages like pkg/webhook/whatsapp.go attempted to import 'm2c/pkg/rules' using the module root name instead of the correct module import path or relative import. We will update the import paths across the codebase to ensure `go build ./...` succeeds and advance M03 to completion.",
   "milestones": [
     {
       "id": "M01",
@@ -36,7 +36,7 @@
         "pkg/webhook/whatsapp.go"
       ],
       "acceptance_criteria": "Outbox worker dispatches transactional WhatsApp templates while strictly avoiding marketing trigger words, and inbound replies are correctly scored as HOT/WARM/COLD without import path mismatches.",
-      "status": "ACTIVE"
+      "status": "BLOCKED"
     },
     {
       "id": "M04",
