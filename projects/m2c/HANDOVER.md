@@ -1,8 +1,8 @@
 # HANDOVER - m2c
-**Updated (UTC):** 2026-12-28 15:55 UTC
+**Updated (UTC):** 2026-12-28 17:52 UTC
 **Mode:** FIX | **Progress:** 2/5 milestones DONE | **Status:** FIXING
 **Last Milestone:** M03 - Meta WhatsApp Integration & Rule Engine
-**Files Written:** pkg/webhook/whatsapp.go, pkg/meta/client.go, pkg/rules/scorer.go
+**Files Written:** pkg/meta/client.go, pkg/rules/scorer.go, pkg/webhook/whatsapp.go
 **Build Result:** FAIL
 
 ## Planner Notes

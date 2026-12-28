@@ -1,12 +1,12 @@
 {
   "round": 4,
-  "runs": 15,
-  "last_run_utc": "2026-12-28T15:55:54.357463+00:00",
+  "runs": 16,
+  "last_run_utc": "2026-12-28T17:52:47.478309+00:00",
   "status": "FIXING",
   "last_task_id": "T01",
   "last_error": "Command go build ./... failed:\n/home/runner/go/pkg/mod/github.com/!trieo!labs/m2c@v0.0.0-20261228111944-7d5fe3898850/pkg/webhook/whatsapp.go:7:2: package m2c/pkg/rules is not in std (/opt/hostedtoolcache/go/1.22.12/x64/src/m2c/pkg/rules)",
   "last_milestone_id": "M03",
-  "consecutive_failures": 1,
+  "consecutive_failures": 2,
   "history": [
     {
       "run": 8,
@@ -117,6 +117,20 @@
         "pkg/webhook/whatsapp.go",
         "pkg/meta/client.go",
         "pkg/rules/scorer.go"
+      ],
+      "error_excerpt": "Command go build ./... failed:\n/home/runner/go/pkg/mod/github.com/!trieo!labs/m2c@v0.0.0-20261228111944-7d5fe3898850/pkg/webhook/whatsapp.go:7:2: package m2c/pkg/rules is not in std (/opt/hostedtoolcache/go/1.22.12/x64/src/m2c/pkg/rules)"
+    },
+    {
+      "run": 16,
+      "at": "2026-12-28T17:52:47.478309+00:00",
+      "milestone": "M03",
+      "mode": "FIX",
+      "ok": false,
+      "summary": "Fixed import path mismatch in pkg/webhook/whatsapp.go to use the correct module path github.com/your-org/m2c/pkg/rules.",
+      "files_written": [
+        "pkg/meta/client.go",
+        "pkg/rules/scorer.go",
+        "pkg/webhook/whatsapp.go"
       ],
       "error_excerpt": "Command go build ./... failed:\n/home/runner/go/pkg/mod/github.com/!trieo!labs/m2c@v0.0.0-20261228111944-7d5fe3898850/pkg/webhook/whatsapp.go:7:2: package m2c/pkg/rules is not in std (/opt/hostedtoolcache/go/1.22.12/x64/src/m2c/pkg/rules)"
     }
