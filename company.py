@@ -14,16 +14,16 @@ GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "").strip()
 OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY", "").strip()
 
-GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash")
-GROQ_MODEL = os.getenv("GROQ_MODEL", "llama-3.1-8b-instant")
-OPENROUTER_MODEL = os.getenv("OPENROUTER_MODEL", "meta-llama/llama-3.2-3b-instruct:free")
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+GROQ_MODEL = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")
+OPENROUTER_MODEL = os.getenv("OPENROUTER_MODEL", "google/gemma-3-27b-it:free")
 
 BRIEF_PATH = Path("PROJECT_BRIEF.txt")
 MAX_CONTEXT_CHARS = 14000
 
 
 # ---------------------------------------------------------------------------
-# 2. Multi-Provider Fallback LLM Router (with JSON mode support)
+# 2. Multi-Provider Fallback LLM Router (with Auto-Discovery & JSON mode)
 # ---------------------------------------------------------------------------
 def call_gemini(system_prompt: str, user_prompt: str, json_mode: bool = False) -> str:
     if not GEMINI_API_KEY:
@@ -32,7 +32,7 @@ def call_gemini(system_prompt: str, user_prompt: str, json_mode: bool = False) -
         f"https://generativelanguage.googleapis.com/v1beta/models/"
         f"{GEMINI_MODEL}:generateContent?key={GEMINI_API_KEY}"
     )
-    gen_cfg = {"temperature": 0.2, "maxOutputTokens": 4096}
+    gen_cfg = {"temperature": 0.2, "maxOutputTokens": 3000}
     if json_mode:
         gen_cfg["response_mime_type"] = "application/json"
     payload = {
@@ -40,10 +40,22 @@ def call_gemini(system_prompt: str, user_prompt: str, json_mode: bool = False) -
         "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
         "generationConfig": gen_cfg,
     }
-    resp = requests.post(url, json=payload, timeout=180)
+    resp = requests.post(url, json=payload, timeout=120)
     if resp.status_code != 200:
         raise RuntimeError(f"Gemini HTTP {resp.status_code}: {resp.text[:300]}")
     return resp.json()["candidates"][0]["content"]["parts"][0]["text"]
+
+
+def get_first_groq_model() -> str:
+    headers = {"Authorization": f"Bearer {GROQ_API_KEY}"}
+    r = requests.get("https://api.groq.com/openai/v1/models", headers=headers, timeout=30)
+    r.raise_for_status()
+    models = [
+        m["id"]
+        for m in r.json().get("data", [])
+        if "whisper" not in m["id"] and "guard" not in m["id"]
+    ]
+    return models[0] if models else GROQ_MODEL
 
 
 def call_groq(system_prompt: str, user_prompt: str, json_mode: bool = False) -> str:
@@ -54,21 +66,34 @@ def call_groq(system_prompt: str, user_prompt: str, json_mode: bool = False) -> 
         "Authorization": f"Bearer {GROQ_API_KEY}",
         "Content-Type": "application/json",
     }
-    payload = {
-        "model": GROQ_MODEL,
-        "messages": [
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": user_prompt},
-        ],
-        "temperature": 0.2,
-        "max_tokens": 3500,
-    }
-    if json_mode:
-        payload["response_format"] = {"type": "json_object"}
-    resp = requests.post(url, headers=headers, json=payload, timeout=90)
-    if resp.status_code != 200:
+    model = GROQ_MODEL
+    for attempt in range(2):
+        payload = {
+            "model": model,
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+            "temperature": 0.2,
+            "max_tokens": 3000,
+        }
+        if json_mode:
+            payload["response_format"] = {"type": "json_object"}
+        resp = requests.post(url, headers=headers, json=payload, timeout=90)
+        if resp.status_code == 200:
+            return resp.json()["choices"][0]["message"]["content"]
+        if resp.status_code == 404 and attempt == 0:
+            model = get_first_groq_model()
+            print(f"[Groq] Switching to available model: {model}")
+            continue
         raise RuntimeError(f"Groq HTTP {resp.status_code}: {resp.text[:300]}")
-    return resp.json()["choices"][0]["message"]["content"]
+
+
+def get_first_openrouter_free_model() -> str:
+    r = requests.get("https://openrouter.ai/api/v1/models", timeout=30)
+    r.raise_for_status()
+    free = [m["id"] for m in r.json().get("data", []) if m["id"].endswith(":free")]
+    return free[0] if free else OPENROUTER_MODEL
 
 
 def call_openrouter(system_prompt: str, user_prompt: str, json_mode: bool = False) -> str:
@@ -79,19 +104,25 @@ def call_openrouter(system_prompt: str, user_prompt: str, json_mode: bool = Fals
         "Authorization": f"Bearer {OPENROUTER_API_KEY}",
         "Content-Type": "application/json",
     }
-    payload = {
-        "model": OPENROUTER_MODEL,
-        "messages": [
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": user_prompt},
-        ],
-        "temperature": 0.2,
-        "max_tokens": 3500,
-    }
-    resp = requests.post(url, headers=headers, json=payload, timeout=90)
-    if resp.status_code != 200:
+    model = OPENROUTER_MODEL
+    for attempt in range(2):
+        payload = {
+            "model": model,
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+            "temperature": 0.2,
+            "max_tokens": 3000,
+        }
+        resp = requests.post(url, headers=headers, json=payload, timeout=90)
+        if resp.status_code == 200:
+            return resp.json()["choices"][0]["message"]["content"]
+        if resp.status_code == 404 and attempt == 0:
+            model = get_first_openrouter_free_model()
+            print(f"[OpenRouter] Switching to available free model: {model}")
+            continue
         raise RuntimeError(f"OpenRouter HTTP {resp.status_code}: {resp.text[:300]}")
-    return resp.json()["choices"][0]["message"]["content"]
 
 
 def run_llm(system_prompt: str, user_prompt: str, label: str, json_mode: bool = False) -> str:
@@ -226,7 +257,10 @@ def main():
 
     if last_error:
         mode = "FIX"
-        target = next((t for t in tasks if t.get("id") == state.get("last_task_id")), pending[0] if pending else tasks[-1])
+        target = next(
+            (t for t in tasks if t.get("id") == state.get("last_task_id")),
+            pending[0] if pending else tasks[-1],
+        )
         print(f"=== FIX MODE | Task {target['id']}: {target['title']} ===")
     else:
         mode = "BUILD"
@@ -234,7 +268,9 @@ def main():
         print(f"=== BUILD MODE | Task {target['id']}: {target['title']} ===")
 
     # Gather existing file list (compact)
-    existing_files = [str(p.relative_to(app_dir)) for p in sorted(app_dir.rglob("*")) if p.is_file()]
+    existing_files = [
+        str(p.relative_to(app_dir)) for p in sorted(app_dir.rglob("*")) if p.is_file()
+    ]
     files_summary = "\n".join(existing_files) if existing_files else "(empty repo)"
 
     # Gather current content of target files if they already exist
@@ -242,7 +278,8 @@ def main():
     for rel in target.get("files", []):
         fp = app_dir / rel
         if fp.exists():
-            existing_snippets.append(f"### Existing {rel}\n{trim(fp.read_text(encoding='utf-8'), 2500)}")
+            content = trim(fp.read_text(encoding="utf-8"), 2500)
+            existing_snippets.append(f"### Existing {rel}\n{content}")
 
     sys_prompt = (
         "You are a Senior Go Backend Engineer writing production code directly into a repository. "
@@ -260,7 +297,8 @@ def main():
     if last_error:
         user_parts.append(f"### BUILD/TEST ERROR TO FIX\n{last_error}")
 
-    raw = run_llm(sys_prompt, "\n\n---\n\n".join(user_parts), f"{mode} {target['id']}", json_mode=True)
+    prompt_body = "\n\n---\n\n".join(user_parts)
+    raw = run_llm(sys_prompt, prompt_body, f"{mode} {target['id']}", json_mode=True)
     result = extract_json(raw)
 
     written = []
@@ -284,7 +322,8 @@ def main():
     if ok:
         target["status"] = "DONE"
         state["last_error"] = None
-        state["status"] = "BUILDING" if any(t.get("status") != "DONE" for t in tasks) else "DONE"
+        has_more = any(t.get("status") != "DONE" for t in tasks)
+        state["status"] = "BUILDING" if has_more else "DONE"
     else:
         state["last_error"] = output
         state["status"] = "FIXING"
@@ -293,7 +332,8 @@ def main():
     save_json(state_file, state)
 
     done_count = sum(1 for t in tasks if t.get("status") == "DONE")
-    handover_file.write_text(
+    err_block = f"## Error to Fix Next Run\n```\n{output}\n```\n" if not ok else ""
+    handover_text = (
         f"# HANDOVER - {project_name}\n"
         f"**Updated (UTC):** {ts}\n"
         f"**Mode:** {mode} | **Progress:** {done_count}/{len(tasks)} tasks DONE | **Status:** {state['status']}\n"
@@ -301,9 +341,9 @@ def main():
         f"**Files Written:** {', '.join(written)}\n"
         f"**Build Result:** {'PASS' if ok else 'FAIL'}\n\n"
         f"## Last Note\n{result.get('summary', '')}\n\n"
-        + (f"## Error to Fix Next Run\n```\n{output}\n```\n" if not ok else ""),
-        encoding="utf-8",
+        + err_block
     )
+    handover_file.write_text(handover_text, encoding="utf-8")
 
 
 if __name__ == "__main__":
