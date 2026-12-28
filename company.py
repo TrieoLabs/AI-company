@@ -304,3 +304,10 @@ def main():
 
     state["round"] = current_round_num + 1
     state["runs"] = state.get("runs", 0) + 1
+    state["last_run_utc"] = datetime.now(timezone.utc).isoformat()
+    save_state(state_file, state)
+    print(f"Updated STATE.json -> next round is {state['round']}")
+
+
+if __name__ == "__main__":
+    main()
