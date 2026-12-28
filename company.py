@@ -165,15 +165,18 @@ def extract_json(raw: str) -> dict:
 
 
 def run_go_checks(app_dir: Path) -> tuple[bool, str]:
-    """Runs go build and go test if go.mod exists."""
+    """Runs go build and go test only once Go files exist."""
     if not (app_dir / "go.mod").exists():
         return True, "No go.mod yet; skipping Go build check."
+    if not any(app_dir.rglob("*.go")):
+        return True, "No .go files yet; skipping go build/test."
     for cmd in [["go", "mod", "tidy"], ["go", "build", "./..."], ["go", "test", "./..."]]:
         proc = subprocess.run(cmd, cwd=app_dir, capture_output=True, text=True)
         if proc.returncode != 0:
             err = (proc.stdout + "\n" + proc.stderr).strip()
             return False, f"Command {' '.join(cmd)} failed:\n{err[:2000]}"
     return True, "go build & go test PASSED"
+
 
 
 def load_json(path: Path, default):
