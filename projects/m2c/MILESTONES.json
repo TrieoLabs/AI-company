@@ -1,0 +1,67 @@
+{
+  "planner_notes": "We are executing the Lean Multi-Tenant Clinic Management MVP (m2c) using Go, Postgres, and Next.js. We have the initial database schema migration in place. The milestone plan maps directly to the 7-day sprint execution plan spanning database, backend core engine, webhook ingestion, outbox processor, and frontend dashboard.",
+  "milestones": [
+    {
+      "id": "M01",
+      "title": "Foundation & Database Storage Layer",
+      "goal": "Set up environment configuration, database connection pooling, and ensure robust SQL migration handling.",
+      "files": [
+        ".env.example",
+        "pkg/config/config.go",
+        "pkg/database/db.go",
+        "sql/migrations/000001_init_schema.up.sql"
+      ],
+      "acceptance_criteria": "Config loader correctly parses environment variables with secure defaults, and database connection pool initializes successfully against PostgreSQL 16.",
+      "status": "DONE"
+    },
+    {
+      "id": "M02",
+      "title": "Telephony Ingress & Outbox Pattern",
+      "goal": "Build robust webhook ingestion endpoints with sub-100ms response times and transactional outbox queueing using FOR UPDATE SKIP LOCKED.",
+      "files": [
+        "pkg/webhook/ingress.go",
+        "pkg/outbox/processor.go",
+        "cmd/m2c/main.go"
+      ],
+      "acceptance_criteria": "Webhook endpoints accept incoming missed call signals, deduplicate payloads, store leads, and enqueue messages in the outbox within 100ms.",
+      "status": "DONE"
+    },
+    {
+      "id": "M03",
+      "title": "Meta WhatsApp Integration & Rule Engine",
+      "goal": "Implement Meta Cloud API client with strict utility template enforcement and inbound rule-based response parser.",
+      "files": [
+        "pkg/meta/client.go",
+        "pkg/rules/scorer.go",
+        "pkg/webhook/whatsapp.go"
+      ],
+      "acceptance_criteria": "Outbox worker dispatches transactional WhatsApp templates while strictly avoiding marketing trigger words, and inbound replies are correctly scored as HOT/WARM/COLD.",
+      "status": "PENDING"
+    },
+    {
+      "id": "M04",
+      "title": "Operator Dashboard & Analytics API",
+      "goal": "Build Next.js mobile-first operator dashboard with real-time lead status boards, quick action links, and backend REST APIs.",
+      "files": [
+        "web/package.json",
+        "web/app/page.tsx",
+        "pkg/api/server.go"
+      ],
+      "acceptance_criteria": "Operators can view glance cards for missed calls and hot leads, trigger manual status overrides, and use direct tel/WhatsApp action links.",
+      "status": "PENDING"
+    },
+    {
+      "id": "M05",
+      "title": "Automated Evening Summary Cron & System Hardening",
+      "goal": "Implement scheduled cron job for automated daily clinic summaries and comprehensive integration test suite.",
+      "files": [
+        "pkg/cron/summary.go",
+        "pkg/api/server_test.go",
+        "docker-compose.yml",
+        "Makefile"
+      ],
+      "acceptance_criteria": "Automated summary is dispatched successfully via WhatsApp/Email every evening, and end-to-end integration tests pass successfully.",
+      "status": "PENDING"
+    }
+  ]
+}

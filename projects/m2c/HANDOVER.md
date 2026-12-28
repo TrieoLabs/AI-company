@@ -1,10 +1,13 @@
 # HANDOVER - m2c
-**Updated (UTC):** 2026-12-28 10:54 UTC
-**Mode:** FIX | **Progress:** 1/9 tasks DONE | **Status:** BUILDING
-**Last Task:** T01 - Initialize Go Module and Database Migration Schema
-**Files Written:** go.mod, .env.example, sql/migrations/000001_init_schema.up.sql, sql/migrations/000001_init_schema.down.sql, cmd/m2c/main.go
+**Updated (UTC):** 2026-12-28 11:14 UTC
+**Mode:** FIX | **Progress:** 2/5 milestones DONE | **Status:** BUILDING
+**Last Milestone:** M02 - Telephony Ingress & Outbox Pattern
+**Files Written:** pkg/webhook/ingress.go, pkg/outbox/processor.go, cmd/m2c/main.go, go.mod
 **Build Result:** PASS
 
+## Planner Notes
+We are executing the Lean Multi-Tenant Clinic Management MVP (m2c) using Go, Postgres, and Next.js. We have the initial database schema migration in place. The milestone plan maps directly to the 7-day sprint execution plan spanning database, backend core engine, webhook ingestion, outbox processor, and frontend dashboard.
+
 ## Last Note
-Fix Go module and migration files by adding a proper package stub so go test ./... succeeds.
+Fixed unused import in webhook ingress handler
 

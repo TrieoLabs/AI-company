@@ -1,8 +1,27 @@
 {
   "round": 4,
-  "runs": 7,
-  "last_run_utc": "2026-12-28T10:54:42.932189+00:00",
+  "runs": 8,
+  "last_run_utc": "2026-12-28T11:14:44.404184+00:00",
   "status": "BUILDING",
   "last_task_id": "T01",
-  "last_error": null
+  "last_error": null,
+  "last_milestone_id": "M02",
+  "consecutive_failures": 0,
+  "history": [
+    {
+      "run": 8,
+      "at": "2026-12-28T11:14:44.404184+00:00",
+      "milestone": "M02",
+      "mode": "FIX",
+      "ok": true,
+      "summary": "Fixed unused import in webhook ingress handler",
+      "files_written": [
+        "pkg/webhook/ingress.go",
+        "pkg/outbox/processor.go",
+        "cmd/m2c/main.go",
+        "go.mod"
+      ],
+      "error_excerpt": ""
+    }
+  ]
 }
