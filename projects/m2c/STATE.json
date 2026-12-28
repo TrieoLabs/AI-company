@@ -1,12 +1,12 @@
 {
   "round": 4,
-  "runs": 8,
-  "last_run_utc": "2026-12-28T11:14:44.404184+00:00",
-  "status": "BUILDING",
+  "runs": 9,
+  "last_run_utc": "2026-12-28T11:19:42.707124+00:00",
+  "status": "FIXING",
   "last_task_id": "T01",
-  "last_error": null,
-  "last_milestone_id": "M02",
-  "consecutive_failures": 0,
+  "last_error": "Command go build ./... failed:\npkg/webhook/whatsapp.go:7:2: package m2c/pkg/rules is not in std (/opt/hostedtoolcache/go/1.22.12/x64/src/m2c/pkg/rules)",
+  "last_milestone_id": "M03",
+  "consecutive_failures": 1,
   "history": [
     {
       "run": 8,
@@ -22,6 +22,20 @@
         "go.mod"
       ],
       "error_excerpt": ""
+    },
+    {
+      "run": 9,
+      "at": "2026-12-28T11:19:42.707124+00:00",
+      "milestone": "M03",
+      "mode": "FIX",
+      "ok": false,
+      "summary": "Fix package import path in webhook/whatsapp.go to use relative or module-qualified import instead of std pkg prefix",
+      "files_written": [
+        "pkg/meta/client.go",
+        "pkg/rules/scorer.go",
+        "pkg/webhook/whatsapp.go"
+      ],
+      "error_excerpt": "Command go build ./... failed:\npkg/webhook/whatsapp.go:7:2: package m2c/pkg/rules is not in std (/opt/hostedtoolcache/go/1.22.12/x64/src/m2c/pkg/rules)"
     }
   ]
 }
