@@ -2,6 +2,7 @@ import os
 import json
 import re
 import time
+import random
 import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
@@ -43,10 +44,30 @@ def call_gemini(system_prompt: str, user_prompt: str, json_mode: bool = False) -
         "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
         "generationConfig": gen_cfg,
     }
-    resp = requests.post(url, json=payload, timeout=120)
-    if resp.status_code != 200:
-        raise RuntimeError(f"Gemini HTTP {resp.status_code}: {resp.text[:300]}")
-    return resp.json()["candidates"][0]["content"]["parts"][0]["text"]
+
+    max_retries = 4
+    last_err = ""
+    for attempt in range(max_retries):
+        resp = requests.post(url, json=payload, timeout=120)
+        if resp.status_code == 200:
+            data = resp.json()
+            candidates = data.get("candidates") or []
+            if not candidates:
+                raise RuntimeError(f"Gemini returned no candidates: {str(data)[:300]}")
+            parts = candidates[0].get("content", {}).get("parts") or []
+            text = parts[0].get("text") if parts else None
+            if not text:
+                raise RuntimeError(f"Gemini returned empty text: {str(candidates[0])[:300]}")
+            return text
+
+        last_err = f"Gemini HTTP {resp.status_code}: {resp.text[:300]}"
+        if resp.status_code in (429, 503) and attempt < max_retries - 1:
+            delay = (2 ** (attempt + 1)) + random.uniform(0.2, 1.2)
+            print(f"[Gemini] HTTP {resp.status_code} (attempt {attempt + 1}/{max_retries}). Retrying in {delay:.1f}s...")
+            time.sleep(delay)
+            continue
+        raise RuntimeError(last_err)
+    raise RuntimeError(last_err)
 
 
 def get_first_groq_model() -> str:
@@ -74,7 +95,13 @@ def call_groq(system_prompt: str, user_prompt: str, json_mode: bool = False) -> 
         "Content-Type": "application/json",
     }
     model = GROQ_MODEL
-    for attempt in range(2):
+    max_tokens_steps = [4096, 2048, 1024]
+    token_idx = 0
+    switched_model = False
+    last_err = ""
+
+    for attempt in range(4):
+        current_max_tokens = max_tokens_steps[min(token_idx, len(max_tokens_steps) - 1)]
         payload = {
             "model": model,
             "messages": [
@@ -82,18 +109,40 @@ def call_groq(system_prompt: str, user_prompt: str, json_mode: bool = False) -> 
                 {"role": "user", "content": user_prompt},
             ],
             "temperature": 0.2,
-            "max_tokens": 4096,
+            "max_tokens": current_max_tokens,
         }
         if json_mode:
             payload["response_format"] = {"type": "json_object"}
         resp = requests.post(url, headers=headers, json=payload, timeout=90)
         if resp.status_code == 200:
-            return resp.json()["choices"][0]["message"]["content"]
-        if resp.status_code in (400, 404) and attempt == 0:
+            data = resp.json()
+            choices = data.get("choices") or []
+            content = choices[0].get("message", {}).get("content") if choices else None
+            if content:
+                return content
+            last_err = f"Groq returned empty/None content ({model}): {str(data)[:300]}"
+            continue
+
+        last_err = f"Groq HTTP {resp.status_code}: {resp.text[:300]}"
+        if resp.status_code in (400, 404) and not switched_model:
             model = get_first_groq_model()
+            switched_model = True
             print(f"[Groq] Switching to available model: {model}")
             continue
-        raise RuntimeError(f"Groq HTTP {resp.status_code}: {resp.text[:300]}")
+        if resp.status_code == 429 and attempt < 3:
+            retry_after = resp.headers.get("Retry-After")
+            try:
+                delay = float(retry_after) if retry_after else (2 ** (attempt + 1)) + random.uniform(0.2, 1.0)
+            except ValueError:
+                delay = (2 ** (attempt + 1)) + random.uniform(0.2, 1.0)
+            if token_idx < len(max_tokens_steps) - 1:
+                token_idx += 1
+            next_tokens = max_tokens_steps[token_idx]
+            print(f"[Groq] HTTP 429 (attempt {attempt + 1}/4). Reducing max_tokens to {next_tokens} and retrying in {delay:.1f}s...")
+            time.sleep(min(delay, 30.0))
+            continue
+        raise RuntimeError(last_err)
+    raise RuntimeError(last_err)
 
 
 def get_openrouter_free_models(limit: int = 5) -> list[str]:
@@ -112,8 +161,10 @@ def call_openrouter(system_prompt: str, user_prompt: str, json_mode: bool = Fals
         "Content-Type": "application/json",
     }
     candidates = [OPENROUTER_MODEL]
+    discovered_done = False
     last_err = ""
-    for idx in range(4):
+
+    for idx in range(5):
         model = candidates[idx] if idx < len(candidates) else candidates[-1]
         payload = {
             "model": model,
@@ -126,11 +177,28 @@ def call_openrouter(system_prompt: str, user_prompt: str, json_mode: bool = Fals
         }
         resp = requests.post(url, headers=headers, json=payload, timeout=90)
         if resp.status_code == 200:
-            return resp.json()["choices"][0]["message"]["content"]
+            data = resp.json()
+            choices = data.get("choices") or []
+            msg = choices[0].get("message", {}) if choices else {}
+            content = msg.get("content")
+            if isinstance(content, str) and content.strip():
+                return content
+            last_err = f"OpenRouter returned None/empty content ({model}): {str(msg)[:300]}"
+            print(f"[OpenRouter] {last_err}")
+            if not discovered_done:
+                discovered = [m for m in get_openrouter_free_models() if m not in candidates]
+                candidates.extend(discovered)
+                discovered_done = True
+            if idx + 1 >= len(candidates):
+                break
+            print(f"[OpenRouter] Retrying with fallback free model: {candidates[idx + 1]}")
+            continue
+
         last_err = f"OpenRouter HTTP {resp.status_code} ({model}): {resp.text[:300]}"
-        if resp.status_code in (404, 429) and idx == 0:
-            discovered = [m for m in get_openrouter_free_models() if m != model]
+        if resp.status_code in (404, 429) and not discovered_done:
+            discovered = [m for m in get_openrouter_free_models() if m not in candidates]
             candidates.extend(discovered)
+            discovered_done = True
         if idx + 1 >= len(candidates):
             break
         print(f"[OpenRouter] Retrying with fallback free model: {candidates[idx + 1]}")
@@ -264,7 +332,6 @@ def extract_error_files(app_dir: Path, error_text: str) -> list[str]:
         if p.exists():
             found.add(m)
         else:
-            # Handle module-cache paths by matching suffix inside app_dir
             parts = m.split("/")
             for i in range(len(parts)):
                 candidate = "/".join(parts[i:])
@@ -396,7 +463,6 @@ def main():
         codebase_summary = inspect_codebase(app_dir)
         go_mod_line = get_go_module_line(app_dir)
 
-        # Always include milestone files + go.mod + any file mentioned in the last error
         files_to_show = list(dict.fromkeys(
             target.get("files", [])
             + (["go.mod"] if (app_dir / "go.mod").exists() else [])
