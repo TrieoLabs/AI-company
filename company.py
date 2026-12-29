@@ -341,6 +341,27 @@ def extract_error_files(app_dir: Path, error_text: str) -> list[str]:
     return sorted(found)
 
 
+def get_imported_internal_files(app_dir: Path, source_files: list[str]) -> list[str]:
+    """Finds .go files in internal packages imported by source_files."""
+    go_mod_line = get_go_module_line(app_dir)
+    if not go_mod_line:
+        return []
+    mod_path = go_mod_line.split()[1].strip()
+    extra = []
+    for rel in source_files:
+        fp = app_dir / rel
+        if not fp.exists() or not rel.endswith(".go"):
+            continue
+        text = fp.read_text(encoding="utf-8", errors="ignore")
+        for imp in re.findall(r'"(' + re.escape(mod_path) + r'/[^"]+)"', text):
+            pkg_dir = app_dir / imp.replace(mod_path + "/", "")
+            if pkg_dir.is_dir():
+                for go_file in sorted(pkg_dir.glob("*.go")):
+                    if not go_file.name.endswith("_test.go"):
+                        extra.append(str(go_file.relative_to(app_dir)))
+    return extra
+
+
 def load_round_docs(project_dir: Path) -> str:
     docs = []
     for fname in ["01_VISION_AND_PRD.md", "02_ARCH_DEBATE.md", "03_TASK_BREAKDOWN.md"]:
@@ -463,11 +484,14 @@ def main():
         codebase_summary = inspect_codebase(app_dir)
         go_mod_line = get_go_module_line(app_dir)
 
-        files_to_show = list(dict.fromkeys(
+        base_files = list(dict.fromkeys(
             target.get("files", [])
             + (["go.mod"] if (app_dir / "go.mod").exists() else [])
             + extract_error_files(app_dir, state.get("last_error", ""))
         ))
+        imported_files = get_imported_internal_files(app_dir, base_files)
+        files_to_show = list(dict.fromkeys(base_files + imported_files))
+
         existing_snippets = []
         for rel in files_to_show:
             fp = app_dir / rel
