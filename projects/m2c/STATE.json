@@ -1,25 +1,13 @@
 {
   "round": 4,
-  "runs": 20,
-  "last_run_utc": "2026-12-29T12:29:03.328959+00:00",
-  "status": "BUILDING",
+  "runs": 21,
+  "last_run_utc": "2026-12-29T16:18:32.989535+00:00",
+  "status": "FIXING",
   "last_task_id": "T01",
-  "last_error": null,
-  "last_milestone_id": "M04",
-  "consecutive_failures": 0,
+  "last_error": "Command go build ./... failed:\n# github.com/your-org/m2c/pkg/cron\npkg/cron/summary.go:61:21: undefined: webhook.NewWhatsAppClient",
+  "last_milestone_id": "M05",
+  "consecutive_failures": 1,
   "history": [
-    {
-      "run": 11,
-      "at": "2026-12-28T11:22:55.166463+00:00",
-      "milestone": "M03",
-      "mode": "FIX",
-      "ok": false,
-      "summary": "Fix package import path in webhook/whatsapp.go to use correct module name m2c/pkg/rules",
-      "files_written": [
-        "pkg/webhook/whatsapp.go"
-      ],
-      "error_excerpt": "Command go build ./... failed:\n/home/runner/go/pkg/mod/github.com/!trieo!labs/m2c@v0.0.0-20261228111944-7d5fe3898850/pkg/webhook/whatsapp.go:7:2: package m2c/pkg/rules is not in std (/opt/hostedtoolcache/go/1.22.12/x64/src/m2c/pkg/rules)"
-    },
     {
       "run": 12,
       "at": "2026-12-28T11:41:15.198016+00:00",
@@ -149,6 +137,21 @@
         "pkg/api/server.go"
       ],
       "error_excerpt": ""
+    },
+    {
+      "run": 21,
+      "at": "2026-12-29T16:18:32.989535+00:00",
+      "milestone": "M05",
+      "mode": "FIX",
+      "ok": false,
+      "summary": "Fix compilation error in summary cron by updating WhatsApp client initialization and add comprehensive test suite enhancements",
+      "files_written": [
+        "pkg/cron/summary.go",
+        "pkg/api/server_test.go",
+        "docker-compose.yml",
+        "Makefile"
+      ],
+      "error_excerpt": "Command go build ./... failed:\n# github.com/your-org/m2c/pkg/cron\npkg/cron/summary.go:61:21: undefined: webhook.NewWhatsAppClient"
     }
   ]
 }

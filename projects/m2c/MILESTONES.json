@@ -63,7 +63,7 @@
         "Makefile"
       ],
       "acceptance_criteria": "Automated summary is dispatched successfully via WhatsApp/Email every evening, and end-to-end integration tests pass successfully.",
-      "status": "PENDING"
+      "status": "ACTIVE"
     }
   ]
 }
