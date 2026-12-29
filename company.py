@@ -461,12 +461,22 @@ def main():
         save_json(milestones_file, milestones_data)
         pending = [m for m in milestones if m.get("status") not in ("DONE", "BLOCKED")]
 
-        if not pending and not state.get("last_error"):
-            all_done = bool(milestones) and all(m.get("status") == "DONE" for m in milestones)
-            state["status"] = "DONE" if all_done else "BLOCKED"
-            save_json(state_file, state)
-            print(f"No pending milestones left for '{project_name}'. Status: {state['status']}")
-            return
+        if not pending:
+            if state.get("last_error") and milestones:
+                reopen = next(
+                    (m for m in milestones if m.get("id") == state.get("last_milestone_id")),
+                    milestones[-1],
+                )
+                reopen["status"] = "ACTIVE"
+                pending = [reopen]
+                save_json(milestones_file, milestones_data)
+                print(f"[Planner] No pending milestones left, reopening {reopen['id']} to fix last_error.")
+            else:
+                all_done = bool(milestones) and all(m.get("status") == "DONE" for m in milestones)
+                state["status"] = "DONE" if all_done else "BLOCKED"
+                save_json(state_file, state)
+                print(f"No pending milestones left for '{project_name}'. Status: {state['status']}")
+                return
 
     target = next((m for m in pending if m.get("status") == "ACTIVE"), pending[0])
     target["status"] = "ACTIVE"
