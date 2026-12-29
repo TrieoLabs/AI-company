@@ -1,23 +1,13 @@
 # HANDOVER - m2c
-**Updated (UTC):** 2026-12-29 08:52 UTC
-**Mode:** FIX | **Progress:** 2/5 milestones DONE | **Status:** BLOCKED
+**Updated (UTC):** 2026-12-29 12:02 UTC
+**Mode:** FIX | **Progress:** 3/5 milestones DONE | **Status:** BUILDING
 **Last Milestone:** M03 - Meta WhatsApp Integration & Rule Engine
-**Files Written:** pkg/webhook/whatsapp.go, pkg/meta/client.go, pkg/rules/scorer.go, go.mod, cmd/m2c/main.go
-**Build Result:** FAIL
+**Files Written:** pkg/meta/client.go, pkg/rules/scorer.go, pkg/webhook/whatsapp.go, cmd/m2c/main.go, pkg/outbox/processor.go
+**Build Result:** PASS
 
 ## Planner Notes
-We are resolving the Go build import error by updating `pkg/webhook/whatsapp.go` to use the correct module import path matching `github.com/your-org/m2c/pkg/rules` as declared in `go.mod`, ensuring `go build ./...` compiles successfully before moving to M04.
+We are addressing the compile errors in `cmd/m2c/main.go` and updating M03 to ensure correct function signatures for `outbox.NewProcessor`, processor execution, and WhatsApp inbound handlers so that `go build ./...` compiles cleanly.
 
 ## Last Note
-Fixed module import path mismatch in cmd/m2c/main.go to align with go.mod
+Fixed build errors by wiring database and Meta client into main.go, adding the missing webhook handler, and aligning the outbox processor with the Meta client for template dispatch.
 
-## Error to Fix Next Run
-```
-Command go build ./... failed:
-# github.com/your-org/m2c/cmd/m2c
-cmd/m2c/main.go:21:21: not enough arguments in call to outbox.NewProcessor
-	have ()
-	want (*sql.DB, time.Duration, int)
-cmd/m2c/main.go:22:21: outboxProcessor.Run undefined (type *outbox.Processor has no field or method Run)
-cmd/m2c/main.go:30:46: undefined: webhook.HandleWhatsAppInbound
-```

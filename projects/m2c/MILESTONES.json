@@ -1,5 +1,5 @@
 {
-  "planner_notes": "We are resolving the Go build import error by updating `pkg/webhook/whatsapp.go` to use the correct module import path matching `github.com/your-org/m2c/pkg/rules` as declared in `go.mod`, ensuring `go build ./...` compiles successfully before moving to M04.",
+  "planner_notes": "We are addressing the compile errors in `cmd/m2c/main.go` and updating M03 to ensure correct function signatures for `outbox.NewProcessor`, processor execution, and WhatsApp inbound handlers so that `go build ./...` compiles cleanly.",
   "milestones": [
     {
       "id": "M01",
@@ -29,14 +29,16 @@
     {
       "id": "M03",
       "title": "Meta WhatsApp Integration & Rule Engine",
-      "goal": "Implement Meta Cloud API client with strict utility template enforcement and inbound rule-based response parser with correct module imports.",
+      "goal": "Implement Meta Cloud API client with strict utility template enforcement, inbound rule-based response parser, and correct wiring in main.go.",
       "files": [
         "pkg/meta/client.go",
         "pkg/rules/scorer.go",
-        "pkg/webhook/whatsapp.go"
+        "pkg/webhook/whatsapp.go",
+        "cmd/m2c/main.go",
+        "pkg/outbox/processor.go"
       ],
-      "acceptance_criteria": "Outbox worker dispatches transactional WhatsApp templates while strictly avoiding marketing trigger words, and inbound replies are correctly scored as HOT/WARM/COLD without import path mismatches.",
-      "status": "BLOCKED"
+      "acceptance_criteria": "Outbox worker dispatches transactional WhatsApp templates while strictly avoiding marketing trigger words, inbound replies are correctly scored as HOT/WARM/COLD, and `go build ./...` compiles with zero errors.",
+      "status": "DONE"
     },
     {
       "id": "M04",
