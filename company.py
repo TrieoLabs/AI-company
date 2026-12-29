@@ -1,4 +1,3 @@
-
 import os
 import json
 import re
@@ -21,8 +20,8 @@ OPENROUTER_MODEL = os.getenv("OPENROUTER_MODEL", "google/gemma-3-27b-it:free")
 
 BRIEF_PATH = Path("PROJECT_BRIEF.txt")
 MAX_CONTEXT_CHARS = 14000
-MAX_INNER_ITERS = int(os.getenv("MAX_INNER_ITERS", "3"))
-MAX_MILESTONE_FAILURES = int(os.getenv("MAX_MILESTONE_FAILURES", "5"))
+MAX_INNER_ITERS = int(os.getenv("MAX_INNER_ITERS", "8"))
+MAX_MILESTONE_FAILURES = int(os.getenv("MAX_MILESTONE_FAILURES", "3"))
 MAX_HISTORY_ENTRIES = 10
 
 
@@ -194,11 +193,36 @@ def save_json(path: Path, data):
 def get_go_module_line(app_dir: Path) -> str:
     go_mod_path = app_dir / "go.mod"
     if go_mod_path.exists():
-        lines = go_mod_path.read_text(encoding="utf-8").splitlines()
-        for line in lines:
+        for line in go_mod_path.read_text(encoding="utf-8").splitlines():
             if line.strip().startswith("module "):
                 return line.strip()
     return ""
+
+
+def sanitize_go_mod(app_dir: Path) -> None:
+    """Removes accidental self-referencing require lines in go.mod."""
+    go_mod_path = app_dir / "go.mod"
+    if not go_mod_path.exists():
+        return
+    lines = go_mod_path.read_text(encoding="utf-8").splitlines()
+    mod_name = ""
+    for line in lines:
+        if line.strip().startswith("module "):
+            mod_name = line.strip().split()[1]
+            break
+    if not mod_name:
+        return
+    cleaned = []
+    changed = False
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith(mod_name + " ") and not stripped.startswith("module "):
+            changed = True
+            continue
+        cleaned.append(line)
+    if changed:
+        go_mod_path.write_text("\n".join(cleaned) + "\n", encoding="utf-8")
+        print(f"[Sanitize] Removed self-import of {mod_name} from go.mod")
 
 
 def inspect_codebase(app_dir: Path) -> str:
@@ -221,13 +245,33 @@ def run_go_checks(app_dir: Path) -> tuple[bool, str]:
         return True, "No go.mod yet; skipping Go build check."
     if not any(app_dir.rglob("*.go")):
         return True, "No .go files yet; skipping go build/test."
+    sanitize_go_mod(app_dir)
     for cmd in [["go", "mod", "tidy"], ["go", "build", "./..."], ["go", "test", "./..."]]:
         proc = subprocess.run(cmd, cwd=app_dir, capture_output=True, text=True)
         if proc.returncode != 0:
             err = (proc.stdout + "\n" + proc.stderr).strip()
-            # Keep the tail so actual compiler errors aren't lost after go: downloading lines
             return False, f"Command {' '.join(cmd)} failed:\n{err[-2000:]}"
     return True, "go build & go test PASSED"
+
+
+def extract_error_files(app_dir: Path, error_text: str) -> list[str]:
+    """Finds relative .go file paths referenced in Go compiler errors."""
+    if not error_text:
+        return []
+    found = set()
+    for m in re.findall(r"([a-zA-Z0-9_./-]+\.go)", error_text):
+        p = app_dir / m
+        if p.exists():
+            found.add(m)
+        else:
+            # Handle module-cache paths by matching suffix inside app_dir
+            parts = m.split("/")
+            for i in range(len(parts)):
+                candidate = "/".join(parts[i:])
+                if (app_dir / candidate).exists():
+                    found.add(candidate)
+                    break
+    return sorted(found)
 
 
 def load_round_docs(project_dir: Path) -> str:
@@ -351,8 +395,15 @@ def main():
         print(f"=== {mode} | Milestone {target['id']}: {target['title']} (iter {iteration}/{MAX_INNER_ITERS}) ===")
         codebase_summary = inspect_codebase(app_dir)
         go_mod_line = get_go_module_line(app_dir)
+
+        # Always include milestone files + go.mod + any file mentioned in the last error
+        files_to_show = list(dict.fromkeys(
+            target.get("files", [])
+            + (["go.mod"] if (app_dir / "go.mod").exists() else [])
+            + extract_error_files(app_dir, state.get("last_error", ""))
+        ))
         existing_snippets = []
-        for rel in target.get("files", []):
+        for rel in files_to_show:
             fp = app_dir / rel
             if fp.exists():
                 existing_snippets.append(
@@ -365,7 +416,8 @@ def main():
             '{"summary": "short 1-line summary", "blocked": false, "blocker_reason": "", '
             '"files": [{"path": "relative/path.go", "content": "full file content"}]}\n'
             "Rules: Zero hardcoding (use env/config). Write complete, compilable files. "
-            "Always use the exact Go module path from go.mod for internal imports. No over-engineering."
+            "Always use the exact Go module path from go.mod for internal imports (never add the module itself to require). "
+            "No over-engineering."
         )
         user_parts = [
             f"### PROJECT_BRIEF.txt\n{trim(brief_text, 2000)}",
