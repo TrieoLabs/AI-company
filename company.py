@@ -372,7 +372,7 @@ def load_round_docs(project_dir: Path) -> str:
 
 
 # ---------------------------------------------------------------------------
-# 4. Adaptive Milestone Planner
+# 4. Single-Milestone Adaptive Planner
 # ---------------------------------------------------------------------------
 def plan_milestones(
     project_dir: Path,
@@ -381,21 +381,23 @@ def plan_milestones(
     milestones_data: dict,
     state: dict,
 ) -> dict:
-    print("=== PLANNER MODE | Reviewing codebase & run outcomes ===")
+    print("=== PLANNER MODE | Planning next independent milestone ===")
     codebase_summary = inspect_codebase(app_dir)
     go_mod_line = get_go_module_line(app_dir)
     docs_text = load_round_docs(project_dir)
     recent_history = state.get("history", [])[-MAX_HISTORY_ENTRIES:]
 
     sys_prompt = (
-        "You are a Principal Technical Manager running an adaptive milestone planner for a production-ready, scalable MVP. "
+        "You are a Principal Technical Manager planning ONE independent, self-contained milestone for the next workflow run. "
         "The GOAL and CONSTRAINTS in PROJECT_BRIEF.txt are immutable — never drift from them and never over-engineer. "
-        "Inspect the current codebase, existing milestones, and recent run outcomes. "
-        "Group work into 4-6 broad, value-delivering milestones (NOT tiny single-file tasks). "
-        "Preserve milestones already marked DONE. Adjust, split, reorder, or refine PENDING/ACTIVE/BLOCKED milestones "
-        "if recent errors or codebase state show a better path. "
+        "Inspect the current codebase, previously DONE milestones, and recent run outcomes. "
+        "Preserve all existing DONE milestones unchanged. "
+        "If there is still unbuilt work required by PROJECT_BRIEF.txt, append EXACTLY ONE new, broad, value-delivering "
+        "milestone as PENDING (e.g., M06) that can be built, tested, and merged independently in this run. "
+        "Only if every requirement in PROJECT_BRIEF.txt is already implemented in app/, set \"project_complete\": true "
+        "and do not add any new milestone. "
         "Output ONLY valid JSON matching:\n"
-        '{"planner_notes": "brief rationale", "milestones": [{'
+        '{"project_complete": false, "planner_notes": "brief rationale", "milestones": [{'
         '"id": "M01", "title": "...", "goal": "...", "files": ["..."], '
         '"acceptance_criteria": "...", "status": "PENDING|ACTIVE|DONE|BLOCKED"}]}'
     )
@@ -447,36 +449,42 @@ def main():
     milestones_data = load_json(milestones_file, {"planner_notes": "", "milestones": []})
     milestones = milestones_data.get("milestones", [])
 
-    # Step A: Run adaptive planner on bootstrap or when stuck/empty
+    # Step A: Resume ACTIVE/failed milestone on error/blocker; otherwise plan 1 new independent milestone
     pending = [m for m in milestones if m.get("status") not in ("DONE", "BLOCKED")]
-    needs_replan = (
-        not milestones
-        or state.get("consecutive_failures", 0) >= 2
-        or (not pending and any(m.get("status") == "BLOCKED" for m in milestones))
+    active = [m for m in pending if m.get("status") == "ACTIVE"]
+    has_blocker_or_error = (
+        bool(state.get("last_error"))
+        or bool(active)
+        or state.get("consecutive_failures", 0) > 0
     )
 
-    if needs_replan:
+    if not has_blocker_or_error:
         milestones_data = plan_milestones(project_dir, app_dir, brief_text, milestones_data, state)
         milestones = milestones_data.get("milestones", [])
         save_json(milestones_file, milestones_data)
         pending = [m for m in milestones if m.get("status") not in ("DONE", "BLOCKED")]
 
         if not pending:
-            if state.get("last_error") and milestones:
-                reopen = next(
-                    (m for m in milestones if m.get("id") == state.get("last_milestone_id")),
-                    milestones[-1],
-                )
-                reopen["status"] = "ACTIVE"
-                pending = [reopen]
-                save_json(milestones_file, milestones_data)
-                print(f"[Planner] No pending milestones left, reopening {reopen['id']} to fix last_error.")
-            else:
-                all_done = bool(milestones) and all(m.get("status") == "DONE" for m in milestones)
-                state["status"] = "DONE" if all_done else "BLOCKED"
+            if milestones_data.get("project_complete") or (
+                milestones and all(m.get("status") == "DONE" for m in milestones)
+            ):
+                state["status"] = "DONE"
                 save_json(state_file, state)
-                print(f"No pending milestones left for '{project_name}'. Status: {state['status']}")
+                print(f"All milestones complete for '{project_name}'. Status: DONE")
                 return
+            state["status"] = "BLOCKED"
+            save_json(state_file, state)
+            print(f"No pending milestone planned for '{project_name}'. Status: BLOCKED")
+            return
+    elif not pending and state.get("last_error") and milestones:
+        reopen = next(
+            (m for m in milestones if m.get("id") == state.get("last_milestone_id")),
+            milestones[-1],
+        )
+        reopen["status"] = "ACTIVE"
+        pending = [reopen]
+        save_json(milestones_file, milestones_data)
+        print(f"[Resume] Reopening {reopen['id']} to fix last_error.")
 
     target = next((m for m in pending if m.get("status") == "ACTIVE"), pending[0])
     target["status"] = "ACTIVE"
