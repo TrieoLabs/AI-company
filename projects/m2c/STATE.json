@@ -1,28 +1,13 @@
 {
   "round": 4,
-  "runs": 19,
-  "last_run_utc": "2026-12-29T12:02:50.386928+00:00",
+  "runs": 20,
+  "last_run_utc": "2026-12-29T12:29:03.328959+00:00",
   "status": "BUILDING",
   "last_task_id": "T01",
   "last_error": null,
-  "last_milestone_id": "M03",
+  "last_milestone_id": "M04",
   "consecutive_failures": 0,
   "history": [
-    {
-      "run": 10,
-      "at": "2026-12-28T11:20:44.278707+00:00",
-      "milestone": "M03",
-      "mode": "FIX",
-      "ok": false,
-      "summary": "Fix package import path references from m2c/pkg/... to relative paths or correct module imports matching go.mod",
-      "files_written": [
-        "pkg/webhook/whatsapp.go",
-        "go.mod",
-        "pkg/meta/client.go",
-        "pkg/rules/scorer.go"
-      ],
-      "error_excerpt": "Command go build ./... failed:\n/home/runner/go/pkg/mod/github.com/!trieo!labs/m2c@v0.0.0-20261228111944-7d5fe3898850/pkg/webhook/whatsapp.go:7:2: package m2c/pkg/rules is not in std (/opt/hostedtoolcache/go/1.22.12/x64/src/m2c/pkg/rules)"
-    },
     {
       "run": 11,
       "at": "2026-12-28T11:22:55.166463+00:00",
@@ -148,6 +133,20 @@
         "pkg/webhook/whatsapp.go",
         "cmd/m2c/main.go",
         "pkg/outbox/processor.go"
+      ],
+      "error_excerpt": ""
+    },
+    {
+      "run": 20,
+      "at": "2026-12-29T12:29:03.328959+00:00",
+      "milestone": "M04",
+      "mode": "BUILD",
+      "ok": true,
+      "summary": "Implement Operator Dashboard frontend and Analytics REST APIs for M04 milestone",
+      "files_written": [
+        "web/package.json",
+        "web/app/page.tsx",
+        "pkg/api/server.go"
       ],
       "error_excerpt": ""
     }

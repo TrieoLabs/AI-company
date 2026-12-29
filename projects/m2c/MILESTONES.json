@@ -50,7 +50,7 @@
         "pkg/api/server.go"
       ],
       "acceptance_criteria": "Operators can view glance cards for missed calls and hot leads, trigger manual status overrides, and use direct tel/WhatsApp action links.",
-      "status": "PENDING"
+      "status": "DONE"
     },
     {
       "id": "M05",
