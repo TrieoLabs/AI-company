@@ -1,5 +1,5 @@
 {
-  "planner_notes": "We are resolving the persistent Go build import error where `pkg/webhook/whatsapp.go` references `m2c/pkg/rules` instead of the correct module import path or relative import. We will update `pkg/webhook/whatsapp.go` and ensure `go build ./...` passes cleanly, unblocking M03 and allowing us to proceed to M04.",
+  "planner_notes": "We are resolving the persistent Go build import error by updating `pkg/webhook/whatsapp.go` to import `github.com/your-org/m2c/pkg/rules` matching the exact module path in `go.mod`, and verifying that `go build ./...` passes successfully to unblock M03 and proceed to M04.",
   "milestones": [
     {
       "id": "M01",
