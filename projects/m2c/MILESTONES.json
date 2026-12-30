@@ -1,6 +1,6 @@
 {
   "project_complete": true,
-  "planner_notes": "All milestones M01 through M05 have been fully implemented, verified, and tested successfully. The Lean Multi-Tenant Clinic Management MVP is complete according to PROJECT_BRIEF.txt.",
+  "planner_notes": "All five milestones (M01 through M05) have been completely implemented, verified, tested, and marked as DONE. The Lean Multi-Tenant Clinic Management MVP is fully complete according to the PROJECT_BRIEF.txt.",
   "milestones": [
     {
       "id": "M01",
